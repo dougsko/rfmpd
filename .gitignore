@@ -27,3 +27,4 @@ rfmpd-linux-*
 
 # OS
 .DS_Store
+*.log
