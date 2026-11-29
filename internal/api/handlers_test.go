@@ -69,6 +69,10 @@ func (m *mockDaemon) SaveConfig(cfg *config.Config) error {
 	return nil
 }
 
+func (m *mockDaemon) SetPayloadEncoding(name string) error {
+	return nil
+}
+
 func (m *mockDaemon) IsConnected() bool {
 	return m.connected
 }

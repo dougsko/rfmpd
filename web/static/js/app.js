@@ -1199,6 +1199,26 @@ function renderSettingsForm(cfg) {
                     </select>
                 </label>
             </div>
+            <div class="settings-group">
+                <h3>Payload Encoding</h3>
+                <label>Encoding
+                    <select id="cfg-encoding">
+                        <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
+                        <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
+                        <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
+                        <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
+                        <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
+                        <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
+                        <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
+                        <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
+                        <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
+                        <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
+                        <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
+                        <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
+                        <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
+                    </select>
+                </label>
+            </div>
         </div>
     `;
 }
@@ -1218,6 +1238,9 @@ async function saveSettings() {
         },
         logging: {
             level: document.getElementById('cfg-log-level').value
+        },
+        protocol: {
+            payload_encoding: document.getElementById('cfg-encoding').value
         }
     };
 

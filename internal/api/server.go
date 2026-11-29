@@ -33,6 +33,7 @@ type DaemonInterface interface {
 	GetFullConfig() *config.Config
 	SaveConfig(cfg *config.Config) error
 	SetCallsign(callsign string, ssid int) error
+	SetPayloadEncoding(name string) error
 	GetDB() interface{}
 	IsConnected() bool
 }
@@ -139,6 +140,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/status", s.handleStatus)
 	s.mux.HandleFunc("/config/callsign", s.handleCallsign)
 	s.mux.HandleFunc("/config", s.handleConfig)
+	s.mux.HandleFunc("/config/encoding", s.handleEncoding)
 	s.mux.HandleFunc("/shutdown", s.handleShutdown)
 	s.mux.HandleFunc("/stream", s.handleStream)
 }

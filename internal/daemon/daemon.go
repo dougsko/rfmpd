@@ -545,6 +545,29 @@ func (d *Daemon) GetFullConfig() *config.Config {
 	return d.Config
 }
 
+// SetPayloadEncoding updates the active payload encoder at runtime.
+// It validates the encoding name, updates the daemon's Encoder field, and
+// persists the change to the config file if a path is known.
+func (d *Daemon) SetPayloadEncoding(name string) error {
+	enc, ok := encoding.DefaultRegistry.GetByName(name)
+	if !ok {
+		return fmt.Errorf("unknown payload encoding %q", name)
+	}
+	d.Encoder = enc
+	d.Config.Protocol.PayloadEncoding = name
+
+	savePath := d.ConfigPath
+	if savePath == "" {
+		savePath = d.Config.LoadedFrom
+	}
+	if savePath != "" {
+		if err := d.Config.SaveToFile(savePath); err != nil {
+			d.Logger.Warn("Failed to persist payload encoding change", "error", err)
+		}
+	}
+	return nil
+}
+
 func (d *Daemon) SaveConfig(cfg *config.Config) error {
 	path := d.ConfigPath
 	if path == "" {

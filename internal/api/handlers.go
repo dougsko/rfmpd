@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/dougsko/rfmpd/internal/encoding"
 	"github.com/gorilla/websocket"
 	"net/http"
 	"os/exec"
@@ -408,9 +410,18 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if incoming.Logging.Level != "" {
 			merged.Logging.Level = incoming.Logging.Level
 		}
+		if incoming.Protocol.PayloadEncoding != "" {
+			merged.Protocol.PayloadEncoding = incoming.Protocol.PayloadEncoding
+		}
 		if merged.Node.Callsign == "" {
 			writeJSON(w, 422, map[string]string{"detail": "callsign is required"})
 			return
+		}
+		if merged.Protocol.PayloadEncoding != existing.Protocol.PayloadEncoding {
+			if err := s.daemon.SetPayloadEncoding(merged.Protocol.PayloadEncoding); err != nil {
+				writeJSON(w, 500, map[string]string{"detail": err.Error()})
+				return
+			}
 		}
 		if err := s.daemon.SaveConfig(&merged); err != nil {
 			writeJSON(w, 500, map[string]string{"detail": err.Error()})
@@ -424,6 +435,52 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 	}
+}
+
+func (s *Server) handleEncoding(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case "GET":
+		cfg := s.daemon.GetFullConfig()
+		writeJSON(w, 200, map[string]interface{}{
+			"current":   cfg.Protocol.PayloadEncoding,
+			"available": availableEncodings(),
+		})
+	case "PUT":
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, 422, map[string]string{"detail": "invalid request body"})
+			return
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			writeJSON(w, 422, map[string]string{"detail": "name is required"})
+			return
+		}
+		if name == "none" {
+			// no-op, valid
+		} else if _, ok := encoding.DefaultRegistry.GetByName(name); !ok {
+			writeJSON(w, 422, map[string]string{"detail": fmt.Sprintf("unknown encoding %q", name)})
+			return
+		}
+		if err := s.daemon.SetPayloadEncoding(name); err != nil {
+			writeJSON(w, 500, map[string]string{"detail": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]interface{}{
+			"status":  "updated",
+			"name":    name,
+			"applied": true,
+		})
+	default:
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+	}
+}
+
+// availableEncodings returns the list of valid payload encoding names.
+func availableEncodings() []string {
+	return []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64"}
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
