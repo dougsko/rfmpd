@@ -33,7 +33,8 @@ const app = {
         replyTo: null,
         connected: false,
         hasConnectedBefore: false,  // Track first connect vs reconnect
-        reconnectTimeout: null      // Prevent stacking reconnect attempts
+        reconnectTimeout: null,      // Prevent stacking reconnect attempts
+        radioConnected: null         // null=unknown, true=Direwolf up, false=down
     },
     // Map temporary client-side IDs to pending message info
     pendingMessages: {},
@@ -80,6 +81,8 @@ function initializeElements() {
         userName: document.getElementById('userName'),
         connectionStatus: document.getElementById('connectionStatus'),
         connectionText: document.getElementById('connectionText'),
+        radioStatus: document.getElementById('radioStatus'),
+        radioStatusText: document.getElementById('radioStatusText'),
         channelsList: document.getElementById('channelsList'),
         addChannelBtn: document.getElementById('addChannelBtn'),
         newChannelRow: document.getElementById('newChannelRow'),
@@ -564,6 +567,21 @@ function updateConnectionStatus(status) {
     }
 }
 
+function updateRadioStatus(connected) {
+    const statusElement = app.elements.radioStatus;
+    const textElement = app.elements.radioStatusText;
+    
+    statusElement.className = 'status-indicator';
+    
+    if (connected) {
+        statusElement.classList.add('connected');
+        textElement.textContent = 'Connected';
+    } else {
+        statusElement.classList.remove('connected');
+        textElement.textContent = 'Disconnected';
+    }
+}
+
 // API calls
 async function apiCall(endpoint, options = {}) {
     try {
@@ -653,6 +671,11 @@ async function updateStats() {
         if (status.stats) {
             app.elements.totalMessages.textContent = status.stats.message_count || 0;
             app.elements.activeNodes.textContent = status.stats.active_nodes || 0;
+        }
+        // Update radio (Direwolf) status from API
+        if (typeof status.connected_to_direwolf === 'boolean') {
+            app.state.radioConnected = status.connected_to_direwolf;
+            updateRadioStatus(status.connected_to_direwolf);
         }
     } catch (error) {
         console.error('Failed to update stats:', error);
