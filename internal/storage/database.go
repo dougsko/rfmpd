@@ -14,6 +14,7 @@ import (
 type Database struct {
 	db *sql.DB
 	mu sync.Mutex
+	txNotify chan struct{}
 }
 
 func Open(path string) (*Database, error) {
@@ -30,7 +31,7 @@ func Open(path string) (*Database, error) {
 	db.Exec("PRAGMA foreign_keys=ON")
 	db.Exec("PRAGMA busy_timeout=5000")
 
-	d := &Database{db: db}
+	d := &Database{db: db, txNotify: make(chan struct{}, 1)}
 	if err := d.createTables(); err != nil {
 		db.Close()
 		return nil, err
@@ -358,6 +359,7 @@ func (d *Database) GetMessagesAfterSeq(fromNode string, afterSeq int) ([]*Messag
 	return messages, nil
 }
 
+
 func (d *Database) QueueTransmission(frameType, frameData string, delaySeconds float64) error {
 	now := time.Now().Unix()
 	scheduled := now + int64(round64(delaySeconds))
@@ -366,9 +368,18 @@ func (d *Database) QueueTransmission(frameType, frameData string, delaySeconds f
 	}
 	_, err := d.db.Exec(`INSERT INTO transmission_queue (frame_type, frame_data, status, created_at, scheduled_at) VALUES (?, ?, 'pending', ?, ?)`,
 		frameType, frameData, now, scheduled)
+	if err == nil {
+		select {
+		case d.txNotify <- struct{}{}:
+		default:
+		}
+	}
 	return err
 }
 
+func (d *Database) TxNotify() <-chan struct{} {
+	return d.txNotify
+}
 func (d *Database) GetNextTransmission() (map[string]interface{}, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

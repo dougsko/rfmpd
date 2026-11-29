@@ -23,6 +23,7 @@ type Daemon struct {
 	Timing     *gosync.Timing
 	Fragmenter *protocol.Fragmenter
 	Logger     *slog.Logger
+	txCh       chan struct{}
 
 	startTime   time.Time
 	apiServer   APIBroadcaster
@@ -58,6 +59,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		Timing:     timing,
 		Fragmenter: fragmenter,
 		Logger:     logger,
+		txCh:       make(chan struct{}, 1),
 		startTime:  time.Now(),
 	}
 
@@ -69,6 +71,13 @@ func (d *Daemon) SetAPIServer(s APIBroadcaster) {
 	d.apiServer = s
 }
 
+
+func (d *Daemon) NotifyTransmission(frameType, frameData string, delaySeconds float64) error {
+	if err := d.DB.QueueTransmission(frameType, frameData, delaySeconds); err != nil {
+		return err
+	}
+	return nil
+}
 func (d *Daemon) Run(ctx context.Context) error {
 	if !d.Config.Network.OfflineMode {
 		go d.Direwolf.Run(ctx)
@@ -77,7 +86,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.transmissionLoop(ctx)
 	go d.syncLoop(ctx)
 	go d.cleanupLoop(ctx)
+go func() {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.DB.TxNotify():
+			select {
+			case d.txCh <- struct{}{}:
+			default:
+			}
+		}
+	}
+}()
 
+	// ----- announce presence -----
+	d.Logger.Info("RFMP daemon started, broadcasting SVEC")
+	go d.broadcastSVEC()
 	<-ctx.Done()
 	d.DB.Close()
 	return nil
@@ -153,7 +178,7 @@ func (d *Daemon) handleMSG(msg *protocol.MSG) {
 				continue
 			}
 			fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-			if err := d.DB.QueueTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds()); err != nil {
+			if err := d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds()); err != nil {
 				d.Logger.Error("Failed to queue fragment", "error", err)
 			}
 		}
@@ -163,7 +188,7 @@ func (d *Daemon) handleMSG(msg *protocol.MSG) {
 			d.Logger.Error("Failed to marshal message", "error", err)
 			return
 		}
-		if err := d.DB.QueueTransmission("MSG", string(frameData), delay.Seconds()); err != nil {
+		if err := d.NotifyTransmission("MSG", string(frameData), delay.Seconds()); err != nil {
 			d.Logger.Error("Failed to queue message", "error", err)
 		}
 	}
@@ -235,7 +260,7 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 						continue
 					}
 					fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-					d.DB.QueueTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
+					d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
 				}
 			} else {
 				frameData, err := json.Marshal(msgFrame.ToDict())
@@ -243,7 +268,7 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 					d.Logger.Error("failed to marshal message frame", "err", err)
 					continue
 				}
-				d.DB.QueueTransmission("MSG", string(frameData), delay.Seconds())
+				d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
 			}
 		}
 	}
@@ -254,17 +279,16 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		default:
+		case <-d.txCh:
+		case <-time.After(1 * time.Second):
 		}
 
 		item, err := d.DB.GetNextTransmission()
 		if err != nil {
-			time.Sleep(1 * time.Second)
 			continue
 		}
 
 		if item == nil {
-			time.Sleep(100 * time.Millisecond)
 			continue
 		}
 
@@ -352,7 +376,7 @@ func (d *Daemon) broadcastSVEC() {
 		return
 	}
 	delay := d.Timing.CalculateSyncDelay()
-	d.DB.QueueTransmission("SVEC", string(frameData), delay.Seconds())
+	d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
 }
 
 func (d *Daemon) cleanupLoop(ctx context.Context) {
@@ -433,12 +457,12 @@ func (d *Daemon) SendMessage(channel, body string, replyTo *string, author *stri
 		for i, frag := range frags {
 			frameData, _ := json.Marshal(frag.ToDict())
 			delay := d.Timing.CalculateFragmentDelay(i, len(frags))
-			d.DB.QueueTransmission("FRAG", string(frameData), delay.Seconds())
+			d.NotifyTransmission("FRAG", string(frameData), delay.Seconds())
 		}
 	} else {
 		frameData, _ := json.Marshal(msg.ToDict())
 		delay := d.Timing.CalculateDelay()
-		d.DB.QueueTransmission("MSG", string(frameData), delay.Seconds())
+		d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
 	}
 
 	d.DB.MarkSeen(msgIDHex, nil, false)

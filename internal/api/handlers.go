@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
+	"github.com/gorilla/websocket"
 	"github.com/dougsko/rfmpd/internal/config"
 )
 
@@ -331,7 +331,32 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	s.logger.Info("WebSocket client connected", "clients", count)
 
+	// Set up pong handler to keep the connection alive
+	conn.SetPongHandler(func(string) error {
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		return nil
+	})
+	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+
+	// Ping ticker
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+
 	defer func() {
+		close(done)
 		s.wsMu.Lock()
 		for i, c := range s.wsClients {
 			if c == conn {

@@ -14,7 +14,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
+      - name: Set up QEMU (for multi‑arch)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push multi‑arch Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.container
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/dougsko/rfmpd:${{ github.sha }}
+            ghcr.io/dougsko/rfmpd:latest
 
       - name: Build .deb packages
         run: make deb
