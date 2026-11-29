@@ -19,6 +19,6 @@ WORKDIR /app
 COPY --from=builder /out/rfmpd /usr/local/bin/rfmpd
 COPY --from=builder /out/rfmp-display /usr/local/bin/rfmp-display
 COPY config.yaml.example /etc/rfmpd/config.yaml
-EXPOSE 8080          # API port (configurable)
-EXPOSE 8055          # Direwolf KISS port (if you run Direwolf locally)
+EXPOSE 8080
+EXPOSE 8055
 ENTRYPOINT ["/usr/local/bin/rfmpd"]
