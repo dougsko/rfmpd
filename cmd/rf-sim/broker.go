@@ -30,7 +30,7 @@ type Broker struct {
 	partitionA map[int]bool
 	partitionB map[int]bool
 	dropRate   float64
-	baudRate   int // 0 = unlimited, otherwise bits per second
+	baudRate   int        // 0 = unlimited, otherwise bits per second
 	txMu       sync.Mutex // serializes transmissions to simulate half-duplex channel
 
 	rfCondition *RFCondition

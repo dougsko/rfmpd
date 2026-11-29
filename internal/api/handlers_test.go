@@ -970,7 +970,7 @@ func newTestServerWithFS() (*Server, *mockDaemon) {
 	daemon := &mockDaemon{db: db, connected: true}
 	webFS := fstest.MapFS{
 		"index.html":                {Data: []byte("<html>test</html>")},
-		"static/app.js":            {Data: []byte("console.log('hi')")},
+		"static/app.js":             {Data: []byte("console.log('hi')")},
 		"static/images/favicon.svg": {Data: []byte("<svg/>")},
 	}
 	logger := slog.Default()

@@ -22,15 +22,15 @@ type Screen interface {
 }
 
 type App struct {
-	client    *Client
-	ws        *WSClient
-	led       LED
-	current   Screen
-	channels  []Channel
-	messages  []Message
-	channel   string
-	author    string
-	err       string
+	client   *Client
+	ws       *WSClient
+	led      LED
+	current  Screen
+	channels []Channel
+	messages []Message
+	channel  string
+	author   string
+	err      string
 }
 
 func (app *App) renderStatusBar(fb *Framebuffer) {

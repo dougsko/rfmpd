@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/dougsko/rfmpd/internal/encoding"
 	"github.com/dougsko/rfmpd/internal/network"
 	"github.com/dougsko/rfmpd/internal/protocol"
 	"github.com/dougsko/rfmpd/internal/storage"
@@ -24,9 +25,10 @@ type Daemon struct {
 	Fragmenter *protocol.Fragmenter
 	Logger     *slog.Logger
 	txCh       chan struct{}
+	Encoder    encoding.Encoder
 
-	startTime   time.Time
-	apiServer   APIBroadcaster
+	startTime time.Time
+	apiServer APIBroadcaster
 }
 
 type APIBroadcaster interface {
@@ -52,6 +54,11 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 
 	fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
 
+	enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
+	if !ok {
+		return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
+	}
+
 	d := &Daemon{
 		Config:     cfg,
 		DB:         db,
@@ -61,6 +68,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		Logger:     logger,
 		txCh:       make(chan struct{}, 1),
 		startTime:  time.Now(),
+		Encoder:    enc,
 	}
 
 	direwolf.OnFrame = d.handleReceivedFrame
@@ -70,7 +78,6 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 func (d *Daemon) SetAPIServer(s APIBroadcaster) {
 	d.apiServer = s
 }
-
 
 func (d *Daemon) NotifyTransmission(frameType, frameData string, delaySeconds float64) error {
 	if err := d.DB.QueueTransmission(frameType, frameData, delaySeconds); err != nil {
@@ -86,19 +93,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.transmissionLoop(ctx)
 	go d.syncLoop(ctx)
 	go d.cleanupLoop(ctx)
-go func() {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-d.DB.TxNotify():
+	go func() {
+		for {
 			select {
-			case d.txCh <- struct{}{}:
-			default:
+			case <-ctx.Done():
+				return
+			case <-d.DB.TxNotify():
+				select {
+				case d.txCh <- struct{}{}:
+				default:
+				}
 			}
 		}
-	}
-}()
+	}()
 
 	// ----- announce presence -----
 	d.Logger.Info("RFMP daemon started, broadcasting SVEC")
@@ -109,7 +116,14 @@ go func() {
 }
 
 func (d *Daemon) handleReceivedFrame(info []byte) {
-	frame, err := protocol.Decode(info)
+	// Unwrap payload encoding if present (auto-detect raw vs encoded frames)
+	payload := d.unwrapPayload(info)
+	if payload == nil {
+		d.Logger.Debug("Failed to unwrap payload")
+		return
+	}
+
+	frame, err := protocol.Decode(payload)
 	if err != nil {
 		d.Logger.Debug("Failed to decode frame", "error", err)
 		return
@@ -325,6 +339,16 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 			d.Logger.Error("Failed to encode frame", "type", frameType, "error", err)
 			d.DB.MarkTransmitted(id)
 			continue
+		}
+		// Apply payload encoding if configured
+		if d.Encoder != nil && d.Encoder.EncodingID() != 0x00 {
+			wrapped, err := encoding.EncodeWithHeader(encoding.DefaultRegistry, d.Encoder.Name(), encoded)
+			if err != nil {
+				d.Logger.Error("Failed to apply payload encoding", "error", err)
+				d.DB.MarkTransmitted(id)
+				continue
+			}
+			encoded = wrapped
 		}
 		if err := d.Direwolf.SendFrame(encoded); err != nil {
 			d.DB.MarkTransmissionFailed(id, 3)
@@ -595,4 +619,32 @@ func (d *Daemon) serializeForClient(msg map[string]interface{}) map[string]inter
 	}
 	result["transmitted_at"] = nil
 	return result
+}
+
+// unwrapPayload reverses payload encoding on inbound frames.
+//
+// Outbound frames are optionally wrapped as [encoding_id][encoded_payload]
+// (see internal/encoding). To stay backward-compatible with peers that send
+// raw protobuf, we detect those by their leading protobuf wire tag:
+//   - 0x0a => field 1 (MSG), length-delimited
+//   - 0x12 => field 2 (FRAG), length-delimited
+//   - 0x1a => field 3 (SVEC), length-delimited
+//
+// If the first byte is one of those tags we treat the frame as raw; otherwise
+// we assume it carries an encoding header and decode it.
+func (d *Daemon) unwrapPayload(info []byte) []byte {
+	if len(info) == 0 {
+		return nil
+	}
+	switch info[0] {
+	case 0x0a, 0x12, 0x1a:
+		// Raw protobuf frame — no encoding header.
+		return info
+	}
+	decoded, err := encoding.DecodeWithHeader(encoding.DefaultRegistry, info)
+	if err != nil {
+		d.Logger.Debug("Failed to decode payload encoding", "error", err)
+		return nil
+	}
+	return decoded
 }

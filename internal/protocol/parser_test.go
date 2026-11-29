@@ -217,7 +217,7 @@ func TestEncodeCompactnessBenchmark(t *testing.T) {
 	id := GenerateMessageID("N0CALL", 1705320000, "Hello world")
 	msg := &MSG{
 		ID: id, FromNode: "N0CALL",
-		Time: time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC),
+		Time:    time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC),
 		Channel: "general", Body: "Hello world",
 	}
 	enc1, _ := Encode(msg)
@@ -229,7 +229,7 @@ func TestEncodeCompactnessBenchmark(t *testing.T) {
 	id2 := GenerateMessageID("N0CALL", 1705320000, body140)
 	msg2 := &MSG{
 		ID: id2, FromNode: "N0CALL",
-		Time: time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC),
+		Time:    time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC),
 		Channel: "general", Body: body140,
 	}
 	enc2, _ := Encode(msg2)
@@ -239,7 +239,7 @@ func TestEncodeCompactnessBenchmark(t *testing.T) {
 
 	svec := &SVEC{
 		FromNode: "N0CALL",
-		Vector: map[string]int{"KD2ABC": 3, "N0CALL": 12, "W1AW": 7, "AB1CDE": 22, "N0XYZ": 9},
+		Vector:   map[string]int{"KD2ABC": 3, "N0CALL": 12, "W1AW": 7, "AB1CDE": 22, "N0XYZ": 9},
 	}
 	enc3, _ := Encode(svec)
 	if size := len(enc3); size > 75 {

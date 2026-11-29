@@ -35,7 +35,8 @@ type NetworkConfig struct {
 }
 
 type ProtocolConfig struct {
-	FragmentThreshold int `yaml:"fragment_threshold" json:"fragment_threshold"`
+	FragmentThreshold int    `yaml:"fragment_threshold" json:"fragment_threshold"`
+	PayloadEncoding   string `yaml:"payload_encoding" json:"payload_encoding"`
 }
 
 type TimingConfig struct {
@@ -78,6 +79,7 @@ func DefaultConfig() *Config {
 		},
 		Protocol: ProtocolConfig{
 			FragmentThreshold: 200,
+			PayloadEncoding:   "none",
 		},
 		Timing: TimingConfig{
 			BaseDelay: 0.2,

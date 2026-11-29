@@ -10,9 +10,9 @@ type Timing struct {
 	baseDelay float64
 	jitter    float64
 
-	mu             sync.Mutex
-	transmissions  int
-	lastTransmit   time.Time
+	mu            sync.Mutex
+	transmissions int
+	lastTransmit  time.Time
 }
 
 func NewTiming(baseDelay, jitter float64) *Timing {

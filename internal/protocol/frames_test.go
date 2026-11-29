@@ -202,12 +202,12 @@ func TestMSGFromDict_InvalidSeq(t *testing.T) {
 
 func TestMSGFromDict_DashReply(t *testing.T) {
 	d := map[string]string{
-		"id":   "abcdef012345",
-		"from": "N0CALL",
-		"time": "20240115T120000Z",
-		"chan": "general",
+		"id":    "abcdef012345",
+		"from":  "N0CALL",
+		"time":  "20240115T120000Z",
+		"chan":  "general",
 		"reply": "-",
-		"body": "test",
+		"body":  "test",
 	}
 	msg, err := MSGFromDict(d)
 	if err != nil {

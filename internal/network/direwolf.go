@@ -10,11 +10,11 @@ import (
 )
 
 type DirewolfClient struct {
-	Host             string
-	Port             int
+	Host              string
+	Port              int
 	ReconnectInterval time.Duration
-	Callsign         string
-	SSID             int
+	Callsign          string
+	SSID              int
 
 	conn      net.Conn
 	connected bool

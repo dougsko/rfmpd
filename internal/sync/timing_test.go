@@ -59,8 +59,8 @@ func TestCalculateFragmentDelay_SubsequentFragments(t *testing.T) {
 
 func TestCalculateRebroadcastDelay(t *testing.T) {
 	tm := NewTiming(0.2, 0.4)
-	min := 1200 * time.Millisecond  // base + 1s minimum extra
-	max := 3600 * time.Millisecond  // base+jitter + 3s max extra
+	min := 1200 * time.Millisecond // base + 1s minimum extra
+	max := 3600 * time.Millisecond // base+jitter + 3s max extra
 
 	for i := 0; i < 100; i++ {
 		d := tm.CalculateRebroadcastDelay()

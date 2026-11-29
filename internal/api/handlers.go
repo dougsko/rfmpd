@@ -2,14 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/gorilla/websocket"
 	"net/http"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"github.com/gorilla/websocket"
-	"github.com/dougsko/rfmpd/internal/config"
 )
 
 var channelRegex = regexp.MustCompile(`^[a-z0-9_-]{1,20}$`)
@@ -263,8 +263,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	_, _, fullCallsign := s.daemon.GetConfig()
 
 	result := map[string]interface{}{
-		"version":                s.Version,
-		"uptime_seconds":         stats["uptime_seconds"],
+		"version":               s.Version,
+		"uptime_seconds":        stats["uptime_seconds"],
 		"connected_to_direwolf": s.daemon.IsConnected(),
 		"node_callsign":         fullCallsign,
 		"stats":                 stats,

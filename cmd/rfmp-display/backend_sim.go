@@ -21,8 +21,8 @@ const simPort = 9090
 
 // SimDisplay serves a web page with a canvas that renders the framebuffer.
 type SimDisplay struct {
-	mu      sync.Mutex
-	clients map[*websocket.Conn]bool
+	mu       sync.Mutex
+	clients  map[*websocket.Conn]bool
 	upgrader websocket.Upgrader
 }
 

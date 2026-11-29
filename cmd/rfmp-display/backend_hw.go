@@ -25,9 +25,9 @@ const (
 
 	// Orange Pi Zero 2W GPIO sysfs numbers (Allwinner H618)
 	// Formula: bank * 32 + pin (PA=0, PB=32, ... PH=224, PI=256)
-	gpioDC  = "228" // PH4 - Display Data/Command (physical pin 18)
-	gpioRST = "257" // PI1 - Display Reset (physical pin 12)
-	gpioINT = "269" // PI13 - Keyboard INT active low (physical pin 7)
+	gpioDC       = "228" // PH4 - Display Data/Command (physical pin 18)
+	gpioRST      = "257" // PI1 - Display Reset (physical pin 12)
+	gpioINT      = "269" // PI13 - Keyboard INT active low (physical pin 7)
 	gpioLED      = "256" // PI0 - Status LED (physical pin 29)
 	gpioShutdown = "226" // PH2 - Shutdown button (physical pin 11)
 

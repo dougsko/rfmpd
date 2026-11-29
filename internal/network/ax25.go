@@ -87,12 +87,12 @@ func DecodeAX25Address(data []byte) *AX25Address {
 }
 
 type AX25Frame struct {
-	Destination  *AX25Address
-	Source       *AX25Address
-	Digipeaters  []*AX25Address
-	Control      byte
-	PID          byte
-	Info         []byte
+	Destination *AX25Address
+	Source      *AX25Address
+	Digipeaters []*AX25Address
+	Control     byte
+	PID         byte
+	Info        []byte
 }
 
 func (f *AX25Frame) Encode() []byte {

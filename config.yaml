@@ -11,6 +11,7 @@ network:
 
 protocol:
   fragment_threshold: 200     # Bytes - messages larger than this are fragmented
+  payload_encoding: none      # Encoding: none (raw), gzip, deflate, xor, reverse, shift, nibbleswap, bitrotate, lzw, base32, hex, zlib, base64
 
 timing:
   base_delay: 0.2            # Base transmission delay in seconds

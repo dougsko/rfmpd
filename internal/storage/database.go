@@ -12,8 +12,8 @@ import (
 )
 
 type Database struct {
-	db *sql.DB
-	mu sync.Mutex
+	db       *sql.DB
+	mu       sync.Mutex
 	txNotify chan struct{}
 }
 
@@ -153,16 +153,16 @@ func (d *Database) migrate() {
 }
 
 type MessageRow struct {
-	ID             string
-	FromNode       string
-	Author         *string
-	Timestamp      string
-	Channel        string
-	ReplyTo        *string
-	Body           string
-	ReceivedAt     int64
-	TransmittedAt  *int64
-	Seq            *int
+	ID            string
+	FromNode      string
+	Author        *string
+	Timestamp     string
+	Channel       string
+	ReplyTo       *string
+	Body          string
+	ReceivedAt    int64
+	TransmittedAt *int64
+	Seq           *int
 }
 
 func (d *Database) SaveMessage(msg map[string]interface{}) (bool, error) {
@@ -359,7 +359,6 @@ func (d *Database) GetMessagesAfterSeq(fromNode string, afterSeq int) ([]*Messag
 	return messages, nil
 }
 
-
 func (d *Database) QueueTransmission(frameType, frameData string, delaySeconds float64) error {
 	now := time.Now().Unix()
 	scheduled := now + int64(round64(delaySeconds))
@@ -553,13 +552,13 @@ func (d *Database) GetRecentMessagesForAPI(limit int, channel, fromNode *string)
 
 func msgRowToMap(msg *MessageRow) map[string]interface{} {
 	m := map[string]interface{}{
-		"id":        msg.ID,
-		"from_node": msg.FromNode,
-		"author":    msg.Author,
-		"timestamp": msg.Timestamp,
-		"channel":   msg.Channel,
-		"reply_to":  msg.ReplyTo,
-		"body":      msg.Body,
+		"id":          msg.ID,
+		"from_node":   msg.FromNode,
+		"author":      msg.Author,
+		"timestamp":   msg.Timestamp,
+		"channel":     msg.Channel,
+		"reply_to":    msg.ReplyTo,
+		"body":        msg.Body,
 		"received_at": time.Unix(msg.ReceivedAt, 0).Format(time.RFC3339),
 	}
 	if msg.TransmittedAt != nil {
