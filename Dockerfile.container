@@ -13,8 +13,8 @@ RUN protoc --go_out=. --go_opt=paths=source_relative internal/protocol/pb/rfmp.p
     CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /out/rfmpd . && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/rfmp-display ./cmd/rfmp-display
 
-FROM alpine:3.20 AS runtime
-RUN apk add --no-cache ca-certificates tzdata
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata direwolf && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /out/rfmpd /usr/local/bin/rfmpd
 COPY --from=builder /out/rfmp-display /usr/local/bin/rfmp-display

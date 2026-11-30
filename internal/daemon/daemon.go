@@ -17,15 +17,16 @@ import (
 )
 
 type Daemon struct {
-	Config     *config.Config
-	ConfigPath string
-	DB         *storage.Database
-	Direwolf   *network.DirewolfClient
-	Timing     *gosync.Timing
-	Fragmenter *protocol.Fragmenter
-	Logger     *slog.Logger
-	txCh       chan struct{}
-	Encoder    encoding.Encoder
+	Config          *config.Config
+	ConfigPath      string
+	DB              *storage.Database
+	Direwolf        *network.DirewolfClient
+	DirewolfManager *DirewolfManager
+	Timing          *gosync.Timing
+	Fragmenter      *protocol.Fragmenter
+	Logger          *slog.Logger
+	txCh            chan struct{}
+	Encoder         encoding.Encoder
 
 	startTime    time.Time
 	apiServer    APIBroadcaster
@@ -61,15 +62,16 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	}
 
 	d := &Daemon{
-		Config:     cfg,
-		DB:         db,
-		Direwolf:   direwolf,
-		Timing:     timing,
-		Fragmenter: fragmenter,
-		Logger:     logger,
-		txCh:       make(chan struct{}, 1),
-		startTime:  time.Now(),
-		Encoder:    enc,
+		Config:          cfg,
+		DB:              db,
+		Direwolf:        direwolf,
+		DirewolfManager: NewDirewolfManager(),
+		Timing:          timing,
+		Fragmenter:      fragmenter,
+		Logger:          logger,
+		txCh:            make(chan struct{}, 1),
+		startTime:       time.Now(),
+		Encoder:         enc,
 	}
 
 	direwolf.OnFrame = d.handleReceivedFrame
@@ -704,6 +706,51 @@ func (d *Daemon) serializeForClient(msg map[string]interface{}) map[string]inter
 	}
 	result["transmitted_at"] = nil
 	return result
+}
+
+// DirewolfStatus returns the current status of the Direwolf process.
+func (d *Daemon) DirewolfStatus() map[string]interface{} {
+	return map[string]interface{}{
+		"running":  d.DirewolfManager.IsRunning(),
+		"config":   d.Config.Direwolf.ConfigPath,
+		"log_file": d.Config.Direwolf.ConfigPath, // placeholder
+	}
+}
+
+// DirewolfConfig returns the Direwolf config file path and content.
+func (d *Daemon) DirewolfConfig() (string, string, error) {
+	return ReadConfig()
+}
+
+// DirewolfStart starts Direwolf with the given config path.
+func (d *Daemon) DirewolfStart(configPath string) error {
+	_, err := d.DirewolfManager.StartDirewolf(configPath)
+	return err
+}
+
+// DirewolfStop stops the running Direwolf process.
+func (d *Daemon) DirewolfStop() error {
+	return d.DirewolfManager.StopDirewolf()
+}
+
+// DirewolfRestart restarts Direwolf with the given config path.
+func (d *Daemon) DirewolfRestart(configPath string) error {
+	return d.DirewolfManager.RestartDirewolf(configPath)
+}
+
+// DirewolfLogChannel returns the channel for log streaming.
+func (d *Daemon) DirewolfLogChannel() <-chan string {
+	return d.DirewolfManager.LogChannel()
+}
+
+// DirewolfValidateConfig validates the given config file path.
+func (d *Daemon) DirewolfValidateConfig(configPath string) error {
+	return ValidateConfig(configPath)
+}
+
+// DirewolfWriteConfig writes content to the Direwolf config file.
+func (d *Daemon) DirewolfWriteConfig(configPath string, content string) error {
+	return WriteConfig(configPath, content)
 }
 
 // unwrapPayload reverses payload encoding on inbound frames.
