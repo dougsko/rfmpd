@@ -9,7 +9,7 @@ import (
 )
 
 // GenerateMessageID produces a 6-byte deterministic ID from the sender, timestamp, and body.
-func GenerateMessageID(fromNode string, epoch uint32, body string) [6]byte {
+func GenerateMessageID(fromNode string, epoch uint64, body string) [6]byte {
 	h := sha256.New()
 	h.Write([]byte(fromNode))
 	binary.Write(h, binary.BigEndian, epoch)
@@ -35,26 +35,33 @@ func IDFromHex(s string) ([6]byte, error) {
 	return id, nil
 }
 
-// ToEpoch converts a time.Time to a uint32 Unix epoch for wire encoding.
-func ToEpoch(t time.Time) uint32 {
-	return uint32(t.Unix())
+// ToEpoch converts a time.Time to a uint64 Unix epoch (millisecond precision) for wire encoding.
+func ToEpoch(t time.Time) uint64 {
+	return uint64(t.UnixMilli())
 }
 
-// FromEpoch converts a uint32 Unix epoch from the wire to a time.Time.
-func FromEpoch(epoch uint32) time.Time {
-	return time.Unix(int64(epoch), 0).UTC()
+// FromEpoch converts a uint64 Unix epoch (millisecond precision) from the wire to a time.Time.
+func FromEpoch(epoch uint64) time.Time {
+	return time.UnixMilli(int64(epoch))
 }
 
-// FormatTimestamp formats a time as YYYYMMDDTHHMMSSZ for API and storage use.
+// FormatTimestamp formats a time as YYYYMMDDTHHMMSS.sssZ for API and storage use.
+// The returned format includes fractional-milliseconds: 20060102T150405.000Z
 func FormatTimestamp(t time.Time) string {
-	return t.UTC().Format("20060102T150405Z")
+	return t.UTC().Format("20060102T150405.000Z")
 }
 
-// ParseTimestamp parses a YYYYMMDDTHHMMSSZ string back to a time.Time.
+// ParseTimestamp parses a timestamp string back to a time.Time. Accepts both
+// millisecond-precision format (YYYYMMDDTHHMMSS.sssZ) and legacy second-precision
+// format (YYYYMMDDTHHMMSSZ) for backward compatibility.
 func ParseTimestamp(ts string) (time.Time, error) {
-	t, err := time.Parse("20060102T150405Z", ts)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid timestamp: %s", ts)
+	// Try millisecond format first: 20060102T150405.000Z
+	if t, err := time.Parse("20060102T150405.000Z", ts); err == nil {
+		return t, nil
 	}
-	return t, nil
+	// Fall back to legacy second-precision format: 20060102T150405Z
+	if t, err := time.Parse("20060102T150405Z", ts); err == nil {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("invalid timestamp: %s", ts)
 }

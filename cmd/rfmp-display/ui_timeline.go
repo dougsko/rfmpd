@@ -98,9 +98,12 @@ func (s *TimelineScreen) HandleKey(ev KeyEvent) Screen {
 func formatTimestamp(ts string) string {
 	t, err := time.Parse(time.RFC3339, ts)
 	if err != nil {
-		t, err = time.Parse("20060102T150405Z", ts)
+		t, err = time.Parse("20060102T150405.000Z", ts)
 		if err != nil {
-			return ts
+			t, err = time.Parse("20060102T150405Z", ts)
+			if err != nil {
+				return ts
+			}
 		}
 	}
 

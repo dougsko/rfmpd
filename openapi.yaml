@@ -327,8 +327,8 @@ components:
           example: Doug
         timestamp:
           type: string
-          description: UTC timestamp in YYYYMMDDTHHMMSSZ format
-          example: "20240115T120000Z"
+          description: UTC timestamp in YYYYMMDDTHHMMSS.sssZ format with millisecond precision
+          example: "20240115T120000.000Z"
         channel:
           type: string
           example: general
