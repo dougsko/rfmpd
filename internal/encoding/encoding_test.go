@@ -444,7 +444,7 @@ func TestLzwEncoderRoundTrip(t *testing.T) {
 	if enc.Name() != "lzw" {
 		t.Errorf("Name: got %q", enc.Name())
 	}
-	if enc.EncodingID() != 0x0A {
+	if enc.EncodingID() != 0x0E {
 		t.Errorf("EncodingID: got 0x%02x", enc.EncodingID())
 	}
 	original := bytes.Repeat([]byte("Hello RFMP packet radio! "), 50)

@@ -343,7 +343,7 @@ func NewLzwEncoder() *LzwEncoder {
 }
 
 func (l *LzwEncoder) Name() string     { return "lzw" }
-func (l *LzwEncoder) EncodingID() byte { return 0x0A }
+func (l *LzwEncoder) EncodingID() byte { return 0x0E }
 
 func (l *LzwEncoder) Encode(data []byte) ([]byte, error) {
 	var buf bytes.Buffer
