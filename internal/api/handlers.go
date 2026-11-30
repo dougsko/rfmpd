@@ -56,7 +56,12 @@ func (s *Server) getMessages(w http.ResponseWriter, r *http.Request) {
 		fromNode = &f
 	}
 
-	messages, err := s.getDB().GetRecentMessagesForAPI(limit, channel, fromNode)
+	var before string
+	if b := r.URL.Query().Get("before"); b != "" {
+		before = b
+	}
+
+	messages, err := s.getDB().GetRecentMessagesForAPI(limit, channel, fromNode, before)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"detail": err.Error()})
 		return

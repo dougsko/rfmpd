@@ -101,7 +101,7 @@ func (m *mockDB) GetMessageForAPI(id string) (map[string]interface{}, error) {
 	return nil, nil
 }
 
-func (m *mockDB) GetRecentMessagesForAPI(limit int, channel, fromNode *string) ([]map[string]interface{}, error) {
+func (m *mockDB) GetRecentMessagesForAPI(limit int, channel, fromNode *string, before string) ([]map[string]interface{}, error) {
 	if m.messagesErr != nil {
 		return nil, m.messagesErr
 	}
