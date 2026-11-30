@@ -28,3 +28,4 @@ rfmpd-linux-*
 # OS
 .DS_Store
 *.log
+__pycache__/

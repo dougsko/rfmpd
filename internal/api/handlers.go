@@ -412,6 +412,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if incoming.Sync.SyncInterval > 0 {
 			merged.Sync.SyncInterval = incoming.Sync.SyncInterval
 		}
+		if incoming.Sync.MinInterval > 0 {
+			merged.Sync.MinInterval = incoming.Sync.MinInterval
+		}
+		if incoming.Sync.MaxInterval > 0 {
+			merged.Sync.MaxInterval = incoming.Sync.MaxInterval
+		}
 		if incoming.Logging.Level != "" {
 			merged.Logging.Level = incoming.Logging.Level
 		}

@@ -14,6 +14,8 @@ timing:
     jitter: 0.4
 sync:
     sync_interval: 60
+    sync_interval_min: 30
+    sync_interval_max: 600
 storage:
     database_path: ./messages.db
 api:

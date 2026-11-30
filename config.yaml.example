@@ -18,7 +18,9 @@ timing:
   jitter: 0.4                # Random jitter range in seconds
 
 sync:
-  sync_interval: 60         # Seconds between SVEC frame broadcasts
+  sync_interval: 60         # Base seconds between SVEC heartbeat broadcasts
+  sync_interval_min: 30     # Minimum interval (floor) in seconds
+  sync_interval_max: 600    # Maximum backoff interval (cap) in seconds (10 min)
 
 storage:
   database_path: "/var/lib/rfmpd/messages.db"  # SQLite database location
