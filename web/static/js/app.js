@@ -1268,6 +1268,7 @@ function renderSettingsForm(cfg) {
                         <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
                         <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
                         <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
+                        <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
                     </select>
                 </label>
             </div>

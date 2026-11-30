@@ -505,8 +505,56 @@ func TestHexEncoderRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRandomXorEncoderRoundTrip(t *testing.T) {
+	enc := NewRandomXorEncoder()
+	if enc.Name() != "randomxor" {
+		t.Errorf("Name: got %q", enc.Name())
+	}
+	if enc.EncodingID() != 0x0D {
+		t.Errorf("EncodingID: got 0x%02x", enc.EncodingID())
+	}
+	original := []byte("Hello, RFMP! packet radio.")
+	// Every encode should round-trip.
+	for i := 0; i < 20; i++ {
+		encoded, err := enc.Encode(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := enc.Decode(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(decoded, original) {
+			t.Error("randomxor round-trip mismatch")
+		}
+	}
+}
+
+func TestRandomXorEncoderPolymorphic(t *testing.T) {
+	enc := NewRandomXorEncoder()
+	original := []byte("the same plaintext every time")
+
+	seen := make(map[string]bool)
+	for i := 0; i < 50; i++ {
+		encoded, err := enc.Encode(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := string(encoded)
+		if !seen[key] {
+			seen[key] = true
+		}
+	}
+	// The vast majority of encodings should be unique. With a random 8-bit
+	// key, collisions are possible, so require at least 10 distinct outputs
+	// out of 50 — a strong signal the output is non-deterministic.
+	if len(seen) < 10 {
+		t.Errorf("expected polymorphic (varied) output, got only %d distinct encodings", len(seen))
+	}
+}
+
 func TestDefaultRegistryHasEncoders(t *testing.T) {
-	for _, name := range []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64"} {
+	for _, name := range []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64", "randomxor"} {
 		if _, ok := DefaultRegistry.GetByName(name); !ok {
 			t.Errorf("DefaultRegistry missing encoder %q", name)
 		}

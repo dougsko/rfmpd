@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"compress/lzw"
 	"compress/zlib"
+	"crypto/rand"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
@@ -265,6 +266,46 @@ func (z *ZlibEncoder) Decode(data []byte) ([]byte, error) {
 	return decompressed, nil
 }
 
+// RandomXorEncoder implements per-message randomized XOR obfuscation (ID 0x0D).
+// Each Encode generates a fresh random key, so the same plaintext always produces
+// different ciphertext (polymorphic behavior) — useful against simple traffic analysis.
+type RandomXorEncoder struct{}
+
+func NewRandomXorEncoder() *RandomXorEncoder {
+	return &RandomXorEncoder{}
+}
+
+func (r *RandomXorEncoder) Name() string     { return "randomxor" }
+func (r *RandomXorEncoder) EncodingID() byte { return 0x0D }
+
+func (r *RandomXorEncoder) Encode(data []byte) ([]byte, error) {
+	key := make([]byte, 1)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	ct := make([]byte, len(data))
+	for i := range data {
+		ct[i] = data[i] ^ key[0]
+	}
+	out := make([]byte, 0, 1+len(ct))
+	out = append(out, key[0])
+	out = append(out, ct...)
+	return out, nil
+}
+
+func (r *RandomXorEncoder) Decode(data []byte) ([]byte, error) {
+	if len(data) < 1 {
+		return nil, fmt.Errorf("%w: empty payload for randomized XOR", ErrDecodeFailed)
+	}
+	key := data[0]
+	ct := data[1:]
+	out := make([]byte, len(ct))
+	for i := range ct {
+		out[i] = ct[i] ^ key
+	}
+	return out, nil
+}
+
 // Base64Encoder applies standard base64 encoding (ID 0x09).
 // Not compression — it inflates by ~33% — but produces ASCII-safe text,
 // which is a light layer of obfuscation and useful for text-only transports.
@@ -488,6 +529,7 @@ var DefaultRegistry = func() *Registry {
 	_ = r.Register(NewHexEncoder())
 	_ = r.Register(NewZlibEncoder())
 	_ = r.Register(NewBase64Encoder())
+	_ = r.Register(NewRandomXorEncoder())
 	return r
 }()
 
