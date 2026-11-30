@@ -569,39 +569,6 @@ body {
     font-weight: 600;
 }
 
-.refresh-btn {
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    font-size: var(--font-size-base);
-    padding: var(--spacing-sm);
-    cursor: pointer;
-    border-radius: 50%;
-    width: 36px;
-    height: 36px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.2s, transform 0.3s;
-}
-
-.refresh-btn:hover {
-    background: var(--bg-secondary);
-}
-
-.refresh-btn.spinning {
-    animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
-}
-
 /* Compose Area */
 .compose-area {
     border-bottom: 1px solid var(--border-color);

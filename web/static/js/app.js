@@ -94,7 +94,6 @@ function initializeElements() {
 
         // Main content
         currentChannel: document.getElementById('currentChannel'),
-        refreshBtn: document.getElementById('refreshBtn'),
         composeBox: document.getElementById('composeBox'),
         replyToBox: document.getElementById('replyToBox'),
         replyToUser: document.getElementById('replyToUser'),
@@ -351,9 +350,6 @@ function setupEventListeners() {
     if (app.elements.settingsShutdownBtn) {
         app.elements.settingsShutdownBtn.addEventListener('click', shutdownDevice);
     }
-
-    // Refresh
-    app.elements.refreshBtn.addEventListener('click', refreshMessages);
 
     // Message composition
     app.elements.messageInput.addEventListener('input', handleMessageInput);
@@ -927,19 +923,6 @@ function updateChannelCount(channel, count) {
     if (countEl) {
         countEl.textContent = app.state.channels[channel].message_count;
     }
-}
-
-// Refresh messages
-async function refreshMessages() {
-    const btn = app.elements.refreshBtn;
-    btn.classList.add('spinning');
-
-    await loadMessages();
-    await updateStats();
-
-    setTimeout(() => {
-        btn.classList.remove('spinning');
-    }, 500);
 }
 
 // Message composition
