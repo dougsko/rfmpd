@@ -60,7 +60,7 @@ func TestIDFromHexInvalid(t *testing.T) {
 }
 
 func TestEpochRoundTrip(t *testing.T) {
-	now := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2024, 1, 15, 12, 0, 0, 123000000, time.UTC) // 123ms
 	epoch := ToEpoch(now)
 	back := FromEpoch(epoch)
 	if !back.Equal(now) {
@@ -71,13 +71,45 @@ func TestEpochRoundTrip(t *testing.T) {
 func TestFormatTimestamp(t *testing.T) {
 	ts := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
 	got := FormatTimestamp(ts)
-	want := "20240115T120000Z"
+	want := "20240115T120000.000Z"
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestFormatTimestampMillis(t *testing.T) {
+	ts := time.Date(2024, 1, 15, 12, 0, 0, 456000000, time.UTC) // 456ms
+	got := FormatTimestamp(ts)
+	want := "20240115T120000.456Z"
 	if got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
 
 func TestParseTimestamp(t *testing.T) {
+	ts, err := ParseTimestamp("20240115T120000.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
+	if !ts.Equal(want) {
+		t.Errorf("got %v, want %v", ts, want)
+	}
+}
+
+func TestParseTimestampMillis(t *testing.T) {
+	ts, err := ParseTimestamp("20240115T120000.789Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2024, 1, 15, 12, 0, 0, 789000000, time.UTC)
+	if !ts.Equal(want) {
+		t.Errorf("got %v, want %v", ts, want)
+	}
+}
+
+func TestParseTimestampLegacy(t *testing.T) {
+	// Legacy second-precision timestamps (no fractional seconds) must still parse.
 	ts, err := ParseTimestamp("20240115T120000Z")
 	if err != nil {
 		t.Fatal(err)

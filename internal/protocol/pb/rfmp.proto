@@ -13,7 +13,7 @@ message Frame {
 message Msg {
   bytes id = 1;
   string from_node = 2;
-  uint32 timestamp = 3;
+  uint64 timestamp = 3;
   string channel = 4;
   bytes reply_to = 5;
   string body = 6;

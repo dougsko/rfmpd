@@ -1276,11 +1276,27 @@ function parseTimestamp(ts) {
         return new Date(n);
     }
 
-    // Match YYYYMMDDTHHMMSSZ (UTC)
-    const re = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i;
-    const m = s.match(re);
+    // Match YYYYMMDDTHHMMSS.fffZ (UTC with milliseconds)
+    const msRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/i;
+    const m = s.match(msRe);
     if (m) {
-        const [, y, mo, d, hh, mm, ss] = m;
+        const [, y, mo, d, hh, mm, ss, fff] = m;
+        return new Date(Date.UTC(
+            parseInt(y, 10),
+            parseInt(mo, 10) - 1,
+            parseInt(d, 10),
+            parseInt(hh, 10),
+            parseInt(mm, 10),
+            parseInt(ss, 10),
+            parseInt(fff, 10)
+        ));
+    }
+
+    // Match legacy YYYYMMDDTHHMMSSZ (UTC, second precision)
+    const secRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i;
+    const secM = s.match(secRe);
+    if (secM) {
+        const [, y, mo, d, hh, mm, ss] = secM;
         return new Date(Date.UTC(
             parseInt(y, 10),
             parseInt(mo, 10) - 1,
