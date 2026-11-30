@@ -389,12 +389,17 @@ function generateRandomNickname() {
 function showUsernameModal() {
     app.elements.usernameModal.classList.add('active');
     app.elements.usernameInput.focus();
+    // Always enable button based on current input value
+    const nick = app.elements.usernameInput.value.trim();
+    app.elements.startBtn.disabled = nick.length === 0;
+    
     // If user has no saved nickname and hasn't generated one yet,
     // auto-generate one after a short delay so they can accept or override.
     if (!app.state.nickname && !localStorage.getItem('rfmp_callsign')) {
         setTimeout(() => {
             app.elements.usernameInput.value = generateRandomNickname();
-            app.elements.startBtn.disabled = false;
+            // Re-sync enabled state after auto-generation
+            app.elements.startBtn.disabled = app.elements.usernameInput.value.trim().length === 0;
         }, 300);
     }
 }
@@ -1050,10 +1055,10 @@ async function sendMessage() {
 
             // Update channel count - only if this message is newly counted
             let countedHere = false;
-            const idx = app.state.messages.findIndex(m => m.id === tempId);
-            if (idx !== -1) {
+            const msgIdx = app.state.messages.findIndex(m => m.id === tempId);
+            if (msgIdx !== -1) {
                 // We replaced an optimistic temp message with a real one
-                app.state.messages[idx] = message;
+                app.state.messages[msgIdx] = message;
                 app.state.messageIds.delete(tempId);
                 app.state.messageIds.add(message.id);
                 const el = document.querySelector(`.message[data-message-id="${tempId}"]`);
