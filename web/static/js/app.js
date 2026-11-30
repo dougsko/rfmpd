@@ -22,7 +22,7 @@ const app = {
     state: {
         callsign: localStorage.getItem('rfmp_callsign') || '',
         ssid: parseInt(localStorage.getItem('rfmp_ssid')) || 0,
-        nickname: '',
+        nickname: localStorage.getItem('rfmp_nickname') || '',
         currentChannel: 'general',
         messages: [],
         messageIds: new Set(),  // O(1) deduplication lookup
@@ -366,10 +366,35 @@ function setupEventListeners() {
     });
 }
 
+// Random name generator — small list of amateur-radio-style callsigns
+// that are easy to read over the air. User can also type a custom nickname.
+const randomNicknames = [
+    'KC1RFM', 'WA9ZZZ', 'N0CALL', 'KD0ABC', 'AE5XYZ',
+    'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo',
+    'Fox', 'Storm', 'River', 'Mountain', 'Ocean',
+    'Luna', 'Nova', 'Orion', 'Polaris', 'Zenith'
+];
+
+function randomChoice(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function generateRandomNickname() {
+    return randomChoice(randomNicknames);
+}
+
 // Username modal handlers
 function showUsernameModal() {
     app.elements.usernameModal.classList.add('active');
     app.elements.usernameInput.focus();
+    // If user has no saved nickname and hasn't generated one yet,
+    // auto-generate one after a short delay so they can accept or override.
+    if (!app.state.nickname && !localStorage.getItem('rfmp_callsign')) {
+        setTimeout(() => {
+            app.elements.usernameInput.value = generateRandomNickname();
+            app.elements.startBtn.disabled = false;
+        }, 300);
+    }
 }
 
 function handleUsernameInput() {
@@ -382,6 +407,8 @@ function handleStartApp() {
     const nick = app.elements.usernameInput.value.trim();
     if (!nick) return;
     app.state.nickname = nick;
+    // Save nickname to localStorage for session persistence
+    localStorage.setItem('rfmp_nickname', nick);
     app.elements.usernameModal.classList.remove('active');
     startApp();
 }
@@ -1194,11 +1221,13 @@ function renderSettingsForm(cfg) {
     const network = cfg.network || {};
     const sync = cfg.sync || {};
     const logging = cfg.logging || {};
+    const nickname = app.state.nickname || localStorage.getItem('rfmp_nickname') || '';
 
     app.elements.settingsBody.innerHTML = `
         <div class="settings-form">
             <div class="settings-group">
-                <h3>Node</h3>
+                <h3>Session</h3>
+                <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
                 <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
                 <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
             </div>
@@ -1266,6 +1295,17 @@ async function saveSettings() {
             payload_encoding: document.getElementById('cfg-encoding').value
         }
     };
+    
+    // Save nickname to localStorage for session persistence
+    const nicknameField = document.getElementById('cfg-nickname');
+    if (nicknameField) {
+        const nicknameValue = nicknameField.value.trim();
+        if (nicknameValue) {
+            localStorage.setItem('rfmp_nickname', nicknameValue);
+        } else {
+            localStorage.removeItem('rfmp_nickname');
+        }
+    }
 
     app.elements.settingsSaveBtn.disabled = true;
     app.elements.settingsSaveBtn.textContent = 'Saving...';
