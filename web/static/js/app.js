@@ -144,11 +144,13 @@ function renderChannels() {
         btn.dataset.channel = name;
 
         const unread = app.state.channelUnread && app.state.channelUnread[name] ? app.state.channelUnread[name] : 0;
+        const channel = app.state.channels[name] || {};
+        const messageCount = channel.message_count || 0;
 
         btn.innerHTML = `
             <svg class="icon icon-sm"><use href="#icon-hash"/></svg>
             <span>${escapeHtml(name)}</span>
-            <span class="channel-count" id="count-${name}"></span>
+            <span class="channel-count" id="count-${name}">${messageCount}</span>
             ${unread > 0 ? `<span class="channel-badge">${unread}</span>` : ''}
             <span class="channel-delete" title="Delete channel">&times;</span>
         `;
@@ -503,8 +505,8 @@ function handleWebSocketMessage(data) {
 
         // Deduplicate: O(1) lookup using Set
         if (app.state.messageIds.has(message.id)) {
-            // Still update counts/stats if necessary
-            updateChannelCount(message.channel);
+            // Already counted — sync DOM from state without incrementing
+            updateChannelCount(message.channel, (app.state.channels[message.channel] || {}).message_count || 0);
             return;
         }
 
@@ -900,17 +902,25 @@ function handleChannelSwitch(event) {
     }
 }
 
-// Update channel message count
+// Update channel message count.
+// app.state.channels[channel].message_count is the single source of truth.
+// When `count` is provided we set it (e.g. from the /channels API); otherwise
+// we increment by one (a genuinely new message arrived). The DOM badge is
+// always derived from state so it can never drift from the stored value.
 function updateChannelCount(channel, count) {
+    if (!channel) return;
+    app.state.channels = app.state.channels || {};
+    if (!app.state.channels[channel]) {
+        app.state.channels[channel] = { name: channel, message_count: 0 };
+    }
+    if (count !== undefined) {
+        app.state.channels[channel].message_count = count;
+    } else {
+        app.state.channels[channel].message_count = (app.state.channels[channel].message_count || 0) + 1;
+    }
     const countEl = document.getElementById(`count-${channel}`);
     if (countEl) {
-        if (count !== undefined) {
-            countEl.textContent = count;
-        } else {
-            // Increment existing count
-            const current = parseInt(countEl.textContent) || 0;
-            countEl.textContent = current + 1;
-        }
+        countEl.textContent = app.state.channels[channel].message_count;
     }
 }
 
@@ -1038,8 +1048,27 @@ async function sendMessage() {
                 }
             }
 
-            // Update channel count
-            if (message.channel) updateChannelCount(message.channel);
+            // Update channel count - only if this message is newly counted
+            let countedHere = false;
+            const idx = app.state.messages.findIndex(m => m.id === tempId);
+            if (idx !== -1) {
+                // We replaced an optimistic temp message with a real one
+                app.state.messages[idx] = message;
+                app.state.messageIds.delete(tempId);
+                app.state.messageIds.add(message.id);
+                const el = document.querySelector(`.message[data-message-id="${tempId}"]`);
+                if (el) {
+                    const newEl = createMessageElement(message);
+                    newEl.classList.add('highlight');
+                    el.replaceWith(newEl);
+                }
+                countedHere = true;
+            } else if (!app.state.messageIds.has(message.id)) {
+                // This is a genuinely new message (no pending temp ID)
+                app.state.messageIds.add(message.id);
+                countedHere = true;
+            }
+            if (countedHere && message.channel) updateChannelCount(message.channel);
 
             // Clean up pending map entries that match this message
             for (const k of Object.keys(app.state.pendingMessages || {})) {
@@ -1051,7 +1080,9 @@ async function sendMessage() {
         } else {
             // On failure, reload messages (server didn't return proper payload)
             await loadMessages();
-            updateChannelCount(app.state.currentChannel);
+            // Sync channel count DOM from state (no increment — message wasn't sent)
+            const ch = app.state.channels[app.state.currentChannel] || {};
+            updateChannelCount(app.state.currentChannel, ch.message_count || 0);
         }
 
         // Clear input
