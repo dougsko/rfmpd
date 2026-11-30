@@ -1,0 +1,30 @@
+[Unit]
+Description=RF Microblog Protocol (RFMP) Daemon
+After=network-online.target direwolf.service
+Wants=network-online.target direwolf.service
+
+[Container]
+Image=ghcr.io/dougsko/rfmpd:latest
+ContainerName=rfmpd
+
+# Publish the Web UI and REST API port
+#PublishPort=8080:8080
+
+# Use host networking so 127.0.0.1:8001 reaches your Direwolf container seamlessly
+# (Alternatively, remove this and use Network=your-podman-network.network)
+Network=host
+
+# Mount persistent config and SQLite database directory with SELinux :Z relabeling
+Volume=rfmpd-etc:/etc/rfmpd:Z
+Volume=rfmpd-data:/var/lib/rfmpd:Z
+
+# Pass the config path explicitly if the image entrypoint doesn't default to /etc/rfmpd/config.yaml
+Exec=-c /etc/rfmpd/config.yaml
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+
