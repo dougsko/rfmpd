@@ -144,14 +144,14 @@ function renderChannels() {
         btn.dataset.channel = name;
 
         const unread = app.state.channelUnread && app.state.channelUnread[name] ? app.state.channelUnread[name] : 0;
-        const channel = app.state.channels[name] || {};
-        const messageCount = channel.message_count || 0;
+        const isCurrent = name === app.state.currentChannel;
+        // Only show badge for channels NOT currently viewed that have unread messages
+        const showBadge = !isCurrent && unread > 0;
 
         btn.innerHTML = `
             <svg class="icon icon-sm"><use href="#icon-hash"/></svg>
             <span>${escapeHtml(name)}</span>
-            <span class="channel-count" id="count-${name}">${messageCount}</span>
-            ${unread > 0 ? `<span class="channel-badge">${unread}</span>` : ''}
+            ${showBadge ? `<span class="channel-badge">${unread}</span>` : ''}
             <span class="channel-delete" title="Delete channel">&times;</span>
         `;
 
