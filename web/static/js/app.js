@@ -557,7 +557,7 @@ function handleWebSocketMessage(data) {
             }
 
             if (m.channel === app.state.currentChannel) {
-                prependMessage(m);
+                renderMessages();
                 updateStats();
                 clearUnread(m.channel);
             } else {
@@ -710,6 +710,15 @@ async function updateStats() {
 }
 
 // Render messages
+// sortMessagesByTimestamp returns a new array sorted by timestamp (newest first).
+function sortMessagesByTimestamp(messages) {
+    return [...messages].sort((a, b) => {
+        const ta = parseTimestamp(a.timestamp).getTime();
+        const tb = parseTimestamp(b.timestamp).getTime();
+        return tb - ta; // newest first
+    });
+}
+
 function renderMessages() {
     const timeline = app.elements.timeline;
     timeline.innerHTML = '';
@@ -724,7 +733,9 @@ function renderMessages() {
         return;
     }
 
-    app.state.messages.forEach(message => {
+    // Sort by timestamp (newest first) before rendering
+    const sorted = sortMessagesByTimestamp(app.state.messages);
+    sorted.forEach(message => {
         const messageEl = createMessageElement(message);
         timeline.appendChild(messageEl);
     });
@@ -975,7 +986,7 @@ async function sendMessage() {
         try {
             app.state.messages.unshift(tempMessage);
             app.state.messageIds.add(tempId);
-            prependMessage(tempMessage);
+            renderMessages();
         } catch (e) {
             console.error('Failed to show optimistic message:', e);
         }
@@ -1019,11 +1030,11 @@ async function sendMessage() {
                     el.replaceWith(newEl);
                 }
             } else if (!app.state.messageIds.has(message.id)) {
-                // If not found and not already reconciled via WebSocket, prepend
+                // If not found and not already reconciled via WebSocket, add
                 if (message.channel === app.state.currentChannel) {
                     app.state.messages.unshift(message);
                     app.state.messageIds.add(message.id);
-                    prependMessage(message);
+                    renderMessages();
                 }
             }
 
