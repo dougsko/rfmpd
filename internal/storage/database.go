@@ -227,7 +227,7 @@ func (d *Database) GetMessage(id string) (*MessageRow, error) {
 	return msg, nil
 }
 
-func (d *Database) GetRecentMessages(limit int, channel, fromNode *string) ([]*MessageRow, error) {
+func (d *Database) GetRecentMessages(limit int, channel, fromNode *string, before string) ([]*MessageRow, error) {
 	query := "SELECT id, from_node, author, timestamp, channel, reply_to, body, received_at, transmitted_at, seq FROM messages"
 	var args []interface{}
 	var conditions []string
@@ -241,10 +241,22 @@ func (d *Database) GetRecentMessages(limit int, channel, fromNode *string) ([]*M
 		args = append(args, *fromNode)
 	}
 
+	if before != "" {
+		lastColon := strings.LastIndex(before, ":")
+		if lastColon >= 0 {
+			cursorTs := before[:lastColon]
+			cursorId := before[lastColon+1:]
+			conditions = append(conditions, "(timestamp < ? OR (timestamp = ? AND id < ?))")
+			args = append(args, cursorTs)
+			args = append(args, cursorTs)
+			args = append(args, cursorId)
+		}
+	}
+
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
-	query += " ORDER BY received_at DESC LIMIT ?"
+	query += " ORDER BY timestamp DESC, id DESC LIMIT ?"
 	args = append(args, limit)
 
 	rows, err := d.db.Query(query, args...)
@@ -538,8 +550,8 @@ func (d *Database) GetMessageForAPI(id string) (map[string]interface{}, error) {
 	return msgRowToMap(msg), nil
 }
 
-func (d *Database) GetRecentMessagesForAPI(limit int, channel, fromNode *string) ([]map[string]interface{}, error) {
-	rows, err := d.GetRecentMessages(limit, channel, fromNode)
+func (d *Database) GetRecentMessagesForAPI(limit int, channel, fromNode *string, before string) ([]map[string]interface{}, error) {
+	rows, err := d.GetRecentMessages(limit, channel, fromNode, before)
 	if err != nil {
 		return nil, err
 	}

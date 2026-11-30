@@ -40,7 +40,7 @@ type DaemonInterface interface {
 
 type DatabaseInterface interface {
 	GetMessageForAPI(id string) (map[string]interface{}, error)
-	GetRecentMessagesForAPI(limit int, channel, fromNode *string) ([]map[string]interface{}, error)
+	GetRecentMessagesForAPI(limit int, channel, fromNode *string, before string) ([]map[string]interface{}, error)
 	GetMessageCount() (int, error)
 	GetActiveNodes(sinceSec int64) ([]map[string]interface{}, error)
 	GetChannels() ([]map[string]interface{}, error)

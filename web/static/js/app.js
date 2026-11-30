@@ -34,7 +34,8 @@ const app = {
         connected: false,
         hasConnectedBefore: false,  // Track first connect vs reconnect
         reconnectTimeout: null,      // Prevent stacking reconnect attempts
-        radioConnected: null         // null=unknown, true=Direwolf up, false=down
+        radioConnected: null,         // null=unknown, true=Direwolf up, false=down
+        hasMore: true                 // Whether more older messages exist for pagination
     },
     // Map temporary client-side IDs to pending message info
     pendingMessages: {},
@@ -103,6 +104,8 @@ function initializeElements() {
         sendBtn: document.getElementById('sendBtn'),
         timeline: document.getElementById('timeline'),
         loadingSpinner: document.getElementById('loadingSpinner'),
+        loadMoreContainer: document.getElementById('loadMoreContainer'),
+        loadMoreBtn: document.getElementById('loadMoreBtn'),
 
         // Toast
         toast: document.getElementById('toast'),
@@ -357,6 +360,11 @@ function setupEventListeners() {
     app.elements.sendBtn.addEventListener('click', sendMessage);
     app.elements.cancelReplyBtn.addEventListener('click', cancelReply);
 
+    // Load more messages (pagination)
+    if (app.elements.loadMoreBtn) {
+        app.elements.loadMoreBtn.addEventListener('click', loadMoreMessages);
+    }
+
     // Auto-resize textarea
     app.elements.messageInput.addEventListener('input', () => {
         app.elements.messageInput.style.height = 'auto';
@@ -560,7 +568,7 @@ function handleWebSocketMessage(data) {
             }
 
             if (m.channel === app.state.currentChannel) {
-                renderMessages();
+                prependMessage(m);  // Incremental render (Option E) — don't re-render entire list
                 updateStats();
                 clearUnread(m.channel);
             } else {
@@ -637,21 +645,64 @@ async function apiCall(endpoint, options = {}) {
     }
 }
 
-// Load messages
-async function loadMessages() {
+// Load messages. When `before` is provided, performs keyset/pagination fetch
+// of messages older than the given cursor. When `append` is true, appends to
+// existing timeline instead of replacing it.
+async function loadMessages(before = '', append = false) {
     app.elements.loadingSpinner.classList.remove('hidden');
 
     try {
-        const messages = await apiCall(`/messages?channel=${app.state.currentChannel}&limit=50`);
-        app.state.messages = messages;
-        // Rebuild the Set for O(1) deduplication
-        app.state.messageIds = new Set(messages.map(m => m.id));
-        renderMessages();
+        const params = new URLSearchParams();
+        params.set('channel', app.state.currentChannel);
+        params.set('limit', '50');
+        if (before) params.set('before', before);
+
+        const messages = await apiCall(`/messages?${params.toString()}`);
+
+        if (append) {
+            // Add newly loaded messages to state (dedup via Set)
+            const newCount = messages.filter(m => !app.state.messageIds.has(m.id)).length;
+            messages.forEach(m => app.state.messageIds.add(m.id));
+            appendOlderMessages(messages);
+            app.state.hasMore = newCount > 0;
+        } else {
+            app.state.messages = messages;
+            app.state.messageIds = new Set(messages.map(m => m.id));
+            renderMessages();
+            app.state.hasMore = messages.length === 50;
+        }
     } catch (error) {
         console.error('Failed to load messages:', error);
     } finally {
         app.elements.loadingSpinner.classList.add('hidden');
     }
+
+    // Show/hide load more container based on hasMore
+    if (app.elements.loadMoreContainer) {
+        if (app.state.hasMore) {
+            app.elements.loadMoreContainer.style.display = 'block';
+        } else {
+            app.elements.loadMoreContainer.style.display = 'none';
+        }
+    }
+}
+
+// Load more older messages (pagination / infinite scroll).
+async function loadMoreMessages() {
+    const messages = app.state.messages;
+    if (messages.length === 0) return;
+
+    // Find the oldest message by timestamp to use as cursor
+    const sorted = [...messages].sort((a, b) => {
+        const ta = parseTimestamp(a.timestamp).getTime();
+        const tb = parseTimestamp(b.timestamp).getTime();
+        return ta - tb; // oldest first
+    });
+    const oldest = sorted[0];
+    if (!oldest) return;
+
+    const cursor = `${oldest.timestamp}:${oldest.id}`;
+    await loadMessages(cursor, true);
 }
 
 // Load channels
@@ -712,7 +763,6 @@ async function updateStats() {
     }
 }
 
-// Render messages
 // sortMessagesByTimestamp returns a new array sorted by timestamp (newest first).
 function sortMessagesByTimestamp(messages) {
     return [...messages].sort((a, b) => {
@@ -722,9 +772,12 @@ function sortMessagesByTimestamp(messages) {
     });
 }
 
+// Render messages — incremental/virtual rendering (Option E).
+// Instead of clearing and re-rendering the entire timeline on every message,
+// we append/prepend only newly arrived messages. Full re-render only happens
+// on initial load or channel switch.
 function renderMessages() {
     const timeline = app.elements.timeline;
-    timeline.innerHTML = '';
 
     if (app.state.messages.length === 0) {
         timeline.innerHTML = `
@@ -738,10 +791,75 @@ function renderMessages() {
 
     // Sort by timestamp (newest first) before rendering
     const sorted = sortMessagesByTimestamp(app.state.messages);
-    sorted.forEach(message => {
-        const messageEl = createMessageElement(message);
+
+    // Remove no-messages placeholder if it exists
+    const noMessages = timeline.querySelector('.no-messages');
+    if (noMessages) {
+        noMessages.remove();
+    }
+
+    // Append messages that aren't already in the DOM
+    const renderedIds = new Set(
+        Array.from(timeline.querySelectorAll('.message')).map(el => el.dataset.messageId)
+    );
+
+    for (const message of sorted) {
+        if (!renderedIds.has(message.id)) {
+            const messageEl = createMessageElement(message);
+            timeline.appendChild(messageEl);
+        }
+    }
+}
+
+// Prepend new message to timeline — used for incremental rendering of new
+// WebSocket messages so we don't re-render the entire list.
+function prependMessage(message) {
+    const messageEl = createMessageElement(message);
+    messageEl.classList.add('highlight');
+
+    const timeline = app.elements.timeline;
+
+    // Remove no-messages placeholder if it exists
+    const noMessages = timeline.querySelector('.no-messages');
+    if (noMessages) {
+        noMessages.remove();
+    }
+
+    // Insert at top of timeline (newest first)
+    const firstMessage = timeline.querySelector('.message');
+    if (firstMessage) {
+        timeline.insertBefore(messageEl, firstMessage);
+    } else {
         timeline.appendChild(messageEl);
-    });
+    }
+}
+
+// Append older messages below current ones (used for load-more / pagination).
+// Messages are appended in timestamp order so older ones appear below newer ones.
+function appendOlderMessages(messages) {
+    if (!messages || messages.length === 0) return;
+
+    const timeline = app.elements.timeline;
+
+    // Remove no-messages placeholder if present
+    const noMessages = timeline.querySelector('.no-messages');
+    if (noMessages) {
+        noMessages.remove();
+    }
+
+    // Sort ascending so oldest goes first when appended at bottom
+    const sorted = sortMessagesByTimestamp(messages).reverse(); // oldest first for bottom append
+
+    const renderedIds = new Set(
+        Array.from(timeline.querySelectorAll('.message')).map(el => el.dataset.messageId)
+    );
+
+    for (const message of sorted) {
+        if (!renderedIds.has(message.id)) {
+            const messageEl = createMessageElement(message);
+            timeline.appendChild(messageEl);
+        }
+    }
 }
 
 // Create message element
@@ -984,7 +1102,7 @@ async function sendMessage() {
         try {
             app.state.messages.unshift(tempMessage);
             app.state.messageIds.add(tempId);
-            renderMessages();
+            prependMessage(tempMessage);
         } catch (e) {
             console.error('Failed to show optimistic message:', e);
         }
@@ -1032,7 +1150,7 @@ async function sendMessage() {
                 if (message.channel === app.state.currentChannel) {
                     app.state.messages.unshift(message);
                     app.state.messageIds.add(message.id);
-                    renderMessages();
+                    prependMessage(message);  // Incremental render
                 }
             }
 

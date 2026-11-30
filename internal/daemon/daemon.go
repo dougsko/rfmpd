@@ -27,8 +27,9 @@ type Daemon struct {
 	txCh       chan struct{}
 	Encoder    encoding.Encoder
 
-	startTime time.Time
-	apiServer APIBroadcaster
+	startTime    time.Time
+	apiServer    APIBroadcaster
+	lastReceived time.Time // last time a MSG/FRAG frame was received; used for backoff
 }
 
 type APIBroadcaster interface {
@@ -147,6 +148,8 @@ func (d *Daemon) handleMSG(msg *protocol.MSG) {
 		return
 	}
 
+	d.lastReceived = time.Now()
+
 	var replyToStr *string
 	if msg.ReplyTo != nil {
 		s := protocol.IDToHex(*msg.ReplyTo)
@@ -219,6 +222,8 @@ func (d *Daemon) handleFRAG(frag *protocol.FRAG) {
 	if err != nil || !isNew {
 		return
 	}
+
+	d.lastReceived = time.Now()
 
 	d.DB.SaveFragment(msgIDHex, frag.Idx, frag.Total, frag.Data)
 
@@ -368,8 +373,18 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 	}
 }
 
+// syncLoop periodically broadcasts SVEC (the vector-clock heartbeat). It
+// implements a received-activity-only exponential backoff: when no messages
+// have been heard since the previous tick, the interval doubles (capped at
+// 10 minutes). As soon as any inbound message arrives, the interval resets
+// to the configured base cadence. Outbound chatter alone does NOT prevent
+// backoff, so a node transmitting into silence will still slow its heartbeat.
 func (d *Daemon) syncLoop(ctx context.Context) {
-	interval := time.Duration(d.Config.Sync.SyncInterval) * time.Second
+	baseInterval := time.Duration(d.Config.Sync.SyncInterval) * time.Second
+	const maxInterval = 10 * time.Minute
+	interval := baseInterval
+	lastSync := time.Now()
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -378,7 +393,32 @@ func (d *Daemon) syncLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// Activity since the last heartbeat resets us to base cadence.
+			// A zero lastReceived means we have never heard anything, in
+			// which case we start at base and only back off on later ticks.
+			activity := d.lastReceived.After(lastSync)
+
 			d.broadcastSVEC()
+			lastSync = time.Now()
+
+			if activity {
+				if interval != baseInterval {
+					d.Logger.Info("activity heard; restoring base sync interval",
+						"interval_sec", baseInterval.Seconds())
+				}
+				interval = baseInterval
+			} else {
+				next := interval * 2
+				if next > maxInterval {
+					next = maxInterval
+				}
+				if next != interval {
+					d.Logger.Info("no recent activity; backing off sync interval",
+						"interval_sec", next.Seconds())
+				}
+				interval = next
+			}
+			ticker.Reset(interval)
 		}
 	}
 }

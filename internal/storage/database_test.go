@@ -115,7 +115,7 @@ func TestGetRecentMessages(t *testing.T) {
 	db.SaveMessage(testMsg("m3", "N0CALL", "other", "three", 3))
 
 	ch := "general"
-	msgs, err := db.GetRecentMessages(10, &ch, nil)
+	msgs, err := db.GetRecentMessages(10, &ch, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +470,7 @@ func TestGetRecentMessagesForAPI(t *testing.T) {
 	db.SaveMessage(testMsg("r2", "N0CALL", "general", "two", 2))
 	db.SaveMessage(testMsg("r3", "N0CALL", "other", "three", 3))
 
-	msgs, err := db.GetRecentMessagesForAPI(10, nil, nil)
+	msgs, err := db.GetRecentMessagesForAPI(10, nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func TestGetRecentMessagesForAPI(t *testing.T) {
 	}
 
 	ch := "general"
-	msgs, err = db.GetRecentMessagesForAPI(10, &ch, nil)
+	msgs, err = db.GetRecentMessagesForAPI(10, &ch, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestGetRecentMessagesForAPI(t *testing.T) {
 	}
 
 	node := "N0CALL"
-	msgs, err = db.GetRecentMessagesForAPI(1, nil, &node)
+	msgs, err = db.GetRecentMessagesForAPI(1, nil, &node, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +615,7 @@ func TestGetRecentMessages_FromNodeFilter(t *testing.T) {
 	db.SaveMessage(testMsg("fn2", "BRAVO", "general", "from bravo", 2))
 
 	node := "ALPHA"
-	msgs, err := db.GetRecentMessages(10, nil, &node)
+	msgs, err := db.GetRecentMessages(10, nil, &node, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestGetRecentMessages_BothFilters(t *testing.T) {
 
 	ch := "general"
 	node := "ALPHA"
-	msgs, err := db.GetRecentMessages(10, &ch, &node)
+	msgs, err := db.GetRecentMessages(10, &ch, &node, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +750,7 @@ func TestErrorPaths_ClosedDB(t *testing.T) {
 	db.Close()
 
 	// All operations on a closed DB should error or handle gracefully
-	_, err := db.GetRecentMessages(10, nil, nil)
+	_, err := db.GetRecentMessages(10, nil, nil, "")
 	if err == nil {
 		t.Error("expected error from GetRecentMessages on closed DB")
 	}
