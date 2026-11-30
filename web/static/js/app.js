@@ -772,12 +772,15 @@ function sortMessagesByTimestamp(messages) {
     });
 }
 
-// Render messages — incremental/virtual rendering (Option E).
-// Instead of clearing and re-rendering the entire timeline on every message,
-// we append/prepend only newly arrived messages. Full re-render only happens
-// on initial load or channel switch.
+// Render messages — full clear-and-redraw for initial load / channel switch.
+// New WebSocket messages are added incrementally via prependMessage();
+// older-page messages are appended via appendOlderMessages().
 function renderMessages() {
     const timeline = app.elements.timeline;
+
+    // Always clear on full render so switching channels doesn't leave
+    // stale messages from the previous channel in the DOM.
+    timeline.innerHTML = '';
 
     if (app.state.messages.length === 0) {
         timeline.innerHTML = `
@@ -791,24 +794,10 @@ function renderMessages() {
 
     // Sort by timestamp (newest first) before rendering
     const sorted = sortMessagesByTimestamp(app.state.messages);
-
-    // Remove no-messages placeholder if it exists
-    const noMessages = timeline.querySelector('.no-messages');
-    if (noMessages) {
-        noMessages.remove();
-    }
-
-    // Append messages that aren't already in the DOM
-    const renderedIds = new Set(
-        Array.from(timeline.querySelectorAll('.message')).map(el => el.dataset.messageId)
-    );
-
-    for (const message of sorted) {
-        if (!renderedIds.has(message.id)) {
-            const messageEl = createMessageElement(message);
-            timeline.appendChild(messageEl);
-        }
-    }
+    sorted.forEach(message => {
+        const messageEl = createMessageElement(message);
+        timeline.appendChild(messageEl);
+    });
 }
 
 // Prepend new message to timeline — used for incremental rendering of new
