@@ -1312,15 +1312,19 @@ async function saveSettings() {
     app.elements.settingsSaveBtn.textContent = 'Saving...';
 
     try {
-        await fetch(`${app.config.apiUrl}/config`, {
+        const resp = await fetch(`${app.config.apiUrl}/config`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(cfg)
         });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ detail: 'unknown error' }));
+            throw new Error(err.detail || `HTTP ${resp.status}`);
+        }
         showToast('Configuration saved. Daemon restarting...');
         closeSettings();
     } catch (e) {
-        showToast('Failed to save configuration');
+        showToast('Failed to save configuration: ' + e.message);
     } finally {
         app.elements.settingsSaveBtn.disabled = false;
         app.elements.settingsSaveBtn.textContent = 'Save & Restart';

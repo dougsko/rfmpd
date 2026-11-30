@@ -577,7 +577,16 @@ func (d *Daemon) SaveConfig(cfg *config.Config) error {
 		return fmt.Errorf("no config file path known")
 	}
 	cfg.LoadedFrom = path
-	return cfg.SaveToFile(path)
+	if err := cfg.SaveToFile(path); err != nil {
+		return err
+	}
+	// Apply the change to the in-memory config so GET /config and live
+	// behavior reflect it immediately, even when no systemd restart happens
+	// (e.g. running the binary directly instead of as a service).
+	*d.Config = *cfg
+	d.Direwolf.Callsign = d.Config.Node.Callsign
+	d.Direwolf.SSID = d.Config.Node.SSID
+	return nil
 }
 
 func (d *Daemon) IsConnected() bool {
