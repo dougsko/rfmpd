@@ -783,6 +783,23 @@ body {
     margin-bottom: var(--spacing-xs);
     padding-left: var(--spacing-md);
     border-left: 2px solid var(--border-color);
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+
+@media (max-width: 767px) {
+    .message-reply-to {
+        font-size: var(--font-size-base);
+        color: var(--text-primary);
+        padding-left: var(--spacing-sm);
+        border-left-width: 3px;
+        background: var(--bg-secondary);
+        border-radius: 0 var(--spacing-md) var(--spacing-md) 0;
+        margin-bottom: var(--spacing-sm);
+    }
+    .message-reply-to strong {
+        color: var(--accent-color);
+    }
 }
 
 .message-body {
