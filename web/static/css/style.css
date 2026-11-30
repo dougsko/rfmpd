@@ -1046,3 +1046,122 @@ body {
     opacity: 0.5;
     cursor: not-allowed;
 }
+
+/* Settings Tabs */
+.settings-tabs {
+    display: flex;
+    gap: 0;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: var(--spacing-md);
+}
+
+.settings-tab {
+    padding: var(--spacing-sm) var(--spacing-lg);
+    border: none;
+    background: transparent;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: color 0.15s, border-color 0.15s;
+}
+
+.settings-tab:hover {
+    color: var(--text-primary);
+}
+
+.settings-tab.active {
+    color: var(--accent-color);
+    border-bottom-color: var(--accent-color);
+}
+
+.settings-tab-content {
+    display: none;
+}
+
+.settings-tab-content.active {
+    display: block;
+}
+
+/* Direwolf Panel */
+.direwolf-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-md);
+    font-size: var(--font-size-sm);
+}
+
+.direwolf-status-value {
+    font-weight: 700;
+    padding: 2px var(--spacing-md);
+    border-radius: 9999px;
+    font-size: var(--font-size-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.direwolf-status-value.running {
+    background: var(--success-color, #22c55e);
+    color: #fff;
+}
+
+.direwolf-status-value.stopped {
+    background: var(--text-secondary);
+    color: #fff;
+}
+
+.direwolf-config-path {
+    font-family: monospace;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    margin-bottom: var(--spacing-sm);
+    word-break: break-all;
+}
+
+.direwolf-config-editor {
+    width: 100%;
+    min-height: 300px;
+    padding: var(--spacing-md);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-family: monospace;
+    font-size: var(--font-size-sm);
+    line-height: 1.5;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    resize: vertical;
+    tab-size: 4;
+}
+
+.direwolf-config-editor:focus {
+    outline: none;
+    border-color: var(--accent-color);
+}
+
+.direwolf-logs {
+    width: 100%;
+    height: 240px;
+    overflow-y: auto;
+    padding: var(--spacing-sm);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    font-family: monospace;
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-all;
+    margin-top: var(--spacing-sm);
+}
+
+.dw-log-line {
+    padding: 1px 0;
+    color: var(--text-primary);
+}
+
+.dw-log-line:hover {
+    background: var(--bg-tertiary);
+}

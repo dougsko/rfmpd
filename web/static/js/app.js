@@ -1377,58 +1377,197 @@ function renderSettingsForm(cfg) {
     const nickname = app.state.nickname || localStorage.getItem('rfmp_nickname') || '';
 
     app.elements.settingsBody.innerHTML = `
-        <div class="settings-form">
-            <div class="settings-group">
-                <h3>Session</h3>
-                <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
-                <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
-                <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
+        <div class="settings-tabs">
+            <button class="settings-tab active" data-tab="general">General</button>
+            <button class="settings-tab" data-tab="direwolf">Direwolf</button>
+        </div>
+        <div class="settings-tab-content active" id="tab-general">
+            <div class="settings-form">
+                <div class="settings-group">
+                    <h3>Session</h3>
+                    <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
+                    <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
+                    <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
+                </div>
+                <div class="settings-group">
+                    <h3>Network</h3>
+                    <label>Direwolf Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
+                    <label>Direwolf Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
+                </div>
+                <div class="settings-group">
+                    <h3>Sync</h3>
+                    <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
+                    <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
+                    <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
+                </div>
+                <div class="settings-group">
+                    <h3>Logging</h3>
+                    <label>Level
+                        <select id="cfg-log-level">
+                            <option value="debug" ${logging.level === 'debug' ? 'selected' : ''}>debug</option>
+                            <option value="info" ${logging.level === 'info' ? 'selected' : ''}>info</option>
+                            <option value="warn" ${logging.level === 'warn' ? 'selected' : ''}>warn</option>
+                            <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="settings-group">
+                    <h3>Payload Encoding</h3>
+                    <label>Encoding
+                        <select id="cfg-encoding">
+                            <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
+                            <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
+                            <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
+                            <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
+                            <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
+                            <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
+                            <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
+                            <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
+                            <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
+                            <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
+                            <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
+                            <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
+                            <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
+                            <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
+                        </select>
+                    </label>
+                </div>
             </div>
-            <div class="settings-group">
-                <h3>Network</h3>
-                <label>Direwolf Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
-                <label>Direwolf Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
-            </div>
-            <div class="settings-group">
-                <h3>Sync</h3>
-                <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
-                <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
-                <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
-            </div>
-            <div class="settings-group">
-                <h3>Logging</h3>
-                <label>Level
-                    <select id="cfg-log-level">
-                        <option value="debug" ${logging.level === 'debug' ? 'selected' : ''}>debug</option>
-                        <option value="info" ${logging.level === 'info' ? 'selected' : ''}>info</option>
-                        <option value="warn" ${logging.level === 'warn' ? 'selected' : ''}>warn</option>
-                        <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
-                    </select>
-                </label>
-            </div>
-            <div class="settings-group">
-                <h3>Payload Encoding</h3>
-                <label>Encoding
-                    <select id="cfg-encoding">
-                        <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
-                        <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
-                        <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
-                        <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
-                        <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
-                        <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
-                        <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
-                        <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
-                        <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
-                        <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
-                        <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
-                        <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
-                        <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
-                        <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
-                    </select>
-                </label>
+        </div>
+        <div class="settings-tab-content" id="tab-direwolf">
+            <div class="direwolf-panel">
+                <div class="direwolf-status-row">
+                    <span class="direwolf-status-label">Status:</span>
+                    <span class="direwolf-status-value" id="dw-status">Loading...</span>
+                    <button class="btn btn-sm" id="dw-start-btn">Start</button>
+                    <button class="btn btn-sm" id="dw-stop-btn">Stop</button>
+                    <button class="btn btn-sm" id="dw-restart-btn">Restart</button>
+                </div>
+                <div class="direwolf-section">
+                    <h3>Configuration</h3>
+                    <div class="direwolf-config-path" id="dw-config-path"></div>
+                    <textarea id="dw-config-editor" class="direwolf-config-editor" spellcheck="false"></textarea>
+                    <button class="btn btn-sm btn-primary" id="dw-save-config-btn">Save Config</button>
+                </div>
+                <div class="direwolf-section">
+                    <h3>Logs <button class="btn btn-sm" id="dw-logs-toggle">Pause</button></h3>
+                    <div id="dw-logs" class="direwolf-logs"></div>
+                </div>
             </div>
         </div>
     `;
+
+    // Wire up tab switching
+    app.elements.settingsBody.querySelectorAll('.settings-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+            app.elements.settingsBody.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
+            app.elements.settingsBody.querySelectorAll('.settings-tab-content').forEach(c => c.classList.remove('active'));
+            tab.classList.add('active');
+            const target = document.getElementById('tab-' + tab.dataset.tab);
+            if (target) target.classList.add('active');
+            if (tab.dataset.tab === 'direwolf') {
+                loadDirewolfPanel();
+            }
+        });
+    });
+}
+
+async function loadDirewolfPanel() {
+    // Load status
+    try {
+        const status = await apiCall('/direwolf/status', { silent: true });
+        const el = document.getElementById('dw-status');
+        if (el) {
+            el.textContent = status.running ? 'Running' : 'Stopped';
+            el.className = 'direwolf-status-value ' + (status.running ? 'running' : 'stopped');
+        }
+    } catch (e) { /* ignore */ }
+
+    // Load config
+    try {
+        const cfgData = await apiCall('/direwolf/config', { silent: true });
+        const pathEl = document.getElementById('dw-config-path');
+        if (pathEl) pathEl.textContent = cfgData.path || '';
+        const editor = document.getElementById('dw-config-editor');
+        if (editor) editor.value = cfgData.content || '';
+    } catch (e) { /* ignore */ }
+
+    // Start log stream if not already connected
+    if (!app.state.dwLogSource) {
+        connectDirewolfLogs();
+    }
+}
+
+function connectDirewolfLogs() {
+    if (app.state.dwLogSource) return;
+    const logsEl = document.getElementById('dw-logs');
+    if (!logsEl) return;
+
+    const source = new EventSource(`${app.config.apiUrl}/direwolf/logs`);
+    app.state.dwLogSource = source;
+    app.state.dwLogsPaused = false;
+
+    source.onmessage = (ev) => {
+        if (app.state.dwLogsPaused) return;
+        const line = document.createElement('div');
+        line.className = 'dw-log-line';
+        line.textContent = ev.data;
+        logsEl.appendChild(line);
+        // Auto-scroll
+        logsEl.scrollTop = logsEl.scrollHeight;
+        // Limit to 500 lines
+        while (logsEl.children.length > 500) {
+            logsEl.removeChild(logsEl.firstChild);
+        }
+    };
+
+    source.onerror = () => {
+        // Reconnect handled by browser automatically for EventSource
+    };
+}
+
+async function dwStart() {
+    try {
+        await apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Direwolf started');
+        setTimeout(loadDirewolfPanel, 1000);
+    } catch (e) {
+        showToast('Failed to start Direwolf: ' + e.message);
+    }
+}
+
+async function dwStop() {
+    try {
+        await apiCall('/direwolf/stop', { method: 'POST' });
+        showToast('Direwolf stopped');
+        setTimeout(loadDirewolfPanel, 500);
+    } catch (e) {
+        showToast('Failed to stop Direwolf: ' + e.message);
+    }
+}
+
+async function dwRestart() {
+    try {
+        await apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Direwolf restarted');
+        setTimeout(loadDirewolfPanel, 1500);
+    } catch (e) {
+        showToast('Failed to restart Direwolf: ' + e.message);
+    }
+}
+
+async function dwSaveConfig() {
+    const editor = document.getElementById('dw-config-editor');
+    if (!editor) return;
+    try {
+        await apiCall('/direwolf/config', {
+            method: 'PUT',
+            body: JSON.stringify({ content: editor.value })
+        });
+        showToast('Direwolf config saved');
+    } catch (e) {
+        showToast('Failed to save config: ' + e.message);
+    }
 }
 
 async function saveSettings() {
