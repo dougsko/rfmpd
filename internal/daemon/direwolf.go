@@ -91,6 +91,15 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 		return nil, fmt.Errorf("Direwolf already running")
 	}
 
+	// Resolve config path: fall back to discovered default if empty
+	if strings.TrimSpace(configPath) == "" {
+		var err error
+		configPath, err = DiscoverConfigFile()
+		if err != nil {
+			return nil, fmt.Errorf("no Direwolf config file found: %w", err)
+		}
+	}
+
 	// Set up log file
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -107,56 +116,34 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 	}
 	m.logFile = f
 
-	// Use an os.Pipe: the child writes to pw; the parent reads pr, writes
-	// each line to the persistent log file, and pushes it to the log
-	// channel for SSE streaming. This keeps the child's stdout/stderr fds
-	// valid (closing them early kills direwolf) while still persisting logs.
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-
 	cmd := exec.Command("direwolf", "-t", "0", "-c", configPath)
-	cmd.Stdout = pw
-	cmd.Stderr = pw
+	cmd.Stdout = f
+	cmd.Stderr = f
 
 	if err := cmd.Start(); err != nil {
-		pw.Close()
-		pr.Close()
 		f.Close()
 		return nil, err
 	}
-
-	// Parent no longer needs its copy of the write end; the child has its own.
-	pw.Close()
 
 	m.cmd = cmd
 	m.process = cmd.Process
 
-	// Start goroutine to tee pipe output to the log file and log channel.
-	go m.pumpLogs(pr, f)
+	// Start goroutine to tail the log file for new content and stream via SSE
+	go m.tailLogFile(f)
 
 	return m.process, nil
 }
 
-func (m *DirewolfManager) pumpLogs(pr *os.File, f *os.File) {
-	defer pr.Close()
+func (m *DirewolfManager) tailLogFile(f *os.File) {
+	defer f.Close()
 
-	scanner := bufio.NewScanner(pr)
+	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	for scanner.Scan() {
 		line := scanner.Text()
-		// Write to persistent log file (append)
-		if _, err := f.WriteString(line + "\n"); err != nil {
-			// In production this would be logged elsewhere
-		}
-		// Push to channel for SSE streaming
 		select {
 		case m.logChannel <- line:
-		case <-time.After(50 * time.Millisecond):
-			continue
 		default:
 			// Channel full, drop oldest line to keep up
 			select {

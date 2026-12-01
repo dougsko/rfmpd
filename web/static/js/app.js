@@ -1479,22 +1479,10 @@ function renderSettingsForm(cfg) {
                     const saveBtn = document.getElementById('dw-save-config-btn');
                     const toggleBtn = document.getElementById('dw-logs-toggle');
 
-                    startBtn.addEventListener('click', () => {
-                        apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({}) }).catch(e => showToast('Failed to start Direwolf: ' + e.message));
-                    });
-                    stopBtn.addEventListener('click', () => {
-                        apiCall('/direwolf/stop', { method: 'POST' }).catch(e => showToast('Failed to stop Direwolf: ' + e.message));
-                    });
-                    restartBtn.addEventListener('click', () => {
-                        apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({}) }).catch(e => showToast('Failed to restart Direwolf: ' + e.message));
-                    });
-                    saveBtn.addEventListener('click', () => {
-                        const editor = document.getElementById('dw-config-editor');
-                        if (editor) {
-                            const content = editor.value;
-                            apiCall('/direwolf/config', { method: 'PUT', body: JSON.stringify({ content }) }).catch(e => showToast('Failed to save config: ' + e.message));
-                        }
-                    });
+                    startBtn.addEventListener('click', dwStart);
+                    stopBtn.addEventListener('click', dwStop);
+                    restartBtn.addEventListener('click', dwRestart);
+                    saveBtn.addEventListener('click', dwSaveConfig);
                     toggleBtn.addEventListener('click', () => {
                         app.state.dwLogsPaused = !app.state.dwLogsPaused;
                         toggleBtn.textContent = app.state.dwLogsPaused ? 'Resume' : 'Pause';
