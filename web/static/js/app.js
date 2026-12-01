@@ -1527,9 +1527,20 @@ function connectDirewolfLogs() {
     const source = new EventSource(`${app.config.apiUrl}/direwolf/logs`);
     app.state.dwLogSource = source;
     app.state.dwLogsPaused = false;
+    let gotFirstMessage = false;
+
+    source.onopen = () => {
+        if (!gotFirstMessage) {
+            logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--text-tertiary)">Connected to Direwolf log stream</div>';
+        }
+    };
 
     source.onmessage = (ev) => {
         if (app.state.dwLogsPaused) return;
+        gotFirstMessage = true;
+        // Remove the "connected" placeholder on first real message
+        const placeholder = logsEl.querySelector('.dw-log-line[style]');
+        if (placeholder) placeholder.remove();
         const line = document.createElement('div');
         line.className = 'dw-log-line';
         line.textContent = ev.data;
@@ -1543,7 +1554,10 @@ function connectDirewolfLogs() {
     };
 
     source.onerror = () => {
-        // Reconnect handled by browser automatically for EventSource
+        if (!gotFirstMessage) {
+            logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--danger-color)">Unable to connect to log stream. Start Direwolf to see logs.</div>';
+        }
+        // EventSource reconnects automatically; keep source reference so we don't re-open
     };
 }
 
@@ -1586,6 +1600,7 @@ async function dwSaveConfig() {
             body: JSON.stringify({ content: editor.value })
         });
         showToast('Direwolf config saved');
+        setTimeout(loadDirewolfPanel, 500);
     } catch (e) {
         showToast('Failed to save config: ' + e.message);
     }
