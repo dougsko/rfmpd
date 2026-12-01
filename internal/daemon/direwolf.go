@@ -18,12 +18,14 @@ type DirewolfManager struct {
 	logFile     *os.File
 	logFilePath string
 	logChannel  chan string
+	doneChan    chan struct{}
 }
 
 // NewDirewolfManager creates a new DirewolfManager.
 func NewDirewolfManager() *DirewolfManager {
 	return &DirewolfManager{
 		logChannel: make(chan string, 1024),
+		doneChan:   make(chan struct{}),
 	}
 }
 
@@ -65,12 +67,10 @@ func ValidateConfig(configPath string) error {
 		lineNum++
 		line := strings.TrimSpace(scanner.Text())
 
-		// Skip empty lines and comments
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 
-		// Basic validation: line should not contain null bytes or control chars
 		for _, r := range line {
 			if r < 32 && r != '\t' {
 				return fmt.Errorf("invalid character at line %d", lineNum)
@@ -82,7 +82,7 @@ func ValidateConfig(configPath string) error {
 }
 
 // StartDirewolf starts Direwolf with the given config file.
-// stdout/stderr are redirected to a log file in the user's home directory.
+// Uses Go's exec.Command for process management with stdout/stderr to log file.
 func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -116,6 +116,7 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 	}
 	m.logFile = f
 
+	// Use exec.Command with -t 0 to run forever
 	cmd := exec.Command("direwolf", "-t", "0", "-c", configPath)
 	cmd.Stdout = f
 	cmd.Stderr = f
@@ -127,63 +128,66 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 
 	m.cmd = cmd
 	m.process = cmd.Process
+	m.doneChan = make(chan struct{})
 
-	// Start goroutine to tail the log file for new content and stream via SSE
+	// Start goroutine to wait for process and handle cleanup (Go's built-in Wait)
+	go m.waitForProcess()
+
+	// Start goroutine to tail the log file for SSE streaming
 	go m.tailLogFile(f)
 
 	return m.process, nil
 }
 
-func (m *DirewolfManager) tailLogFile(f *os.File) {
-	defer f.Close()
+// waitForProcess waits for the process to exit using Go's built-in Wait().
+// Wait() reaps the child process, preventing zombies.
+func (m *DirewolfManager) waitForProcess() {
+	defer close(m.doneChan)
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	err := m.cmd.Wait()
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		select {
-		case m.logChannel <- line:
-		default:
-			// Channel full, drop oldest line to keep up
-			select {
-			case <-m.logChannel:
-			}
-			m.logChannel <- line
-		}
-	}
+	m.mu.Lock()
+	m.cmd = nil
+	m.process = nil
+	m.mu.Unlock()
 
-	if err := scanner.Err(); err != nil {
-		m.logChannel <- fmt.Sprintf("ERROR: scanner error: %v", err)
+	if err != nil {
+		m.logChannel <- fmt.Sprintf("Direwolf exited with error: %v", err)
+	} else {
+		m.logChannel <- "Direwolf exited"
 	}
 }
 
-// StopDirewolf stops the running Direwolf process.
+// StopDirewolf stops the running Direwolf process using Go's signal handling.
 func (m *DirewolfManager) StopDirewolf() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if m.process == nil {
-		m.cmd = nil
+		m.mu.Unlock()
 		return nil
 	}
 
+	// Send SIGINT for graceful shutdown
 	if err := m.process.Signal(os.Interrupt); err != nil {
-		// Try kill if interrupt doesn't work
-		m.process.Kill()
+		// Process may have already exited
+		m.mu.Unlock()
+		return nil
 	}
+	m.mu.Unlock()
 
-	// Wait for process to exit
-	err := m.cmd.Wait()
-	m.cmd = nil
-	m.process = nil
-
-	if m.logFile != nil {
-		m.logFile.Close()
-		m.logFile = nil
+	// Wait for process to finish (with timeout)
+	select {
+	case <-m.doneChan:
+		return nil
+	case <-time.After(5 * time.Second):
+		// Force kill if graceful shutdown doesn't work
+		m.mu.Lock()
+		if m.process != nil {
+			m.process.Kill()
+		}
+		m.mu.Unlock()
+		<-m.doneChan
+		return nil
 	}
-
-	return err
 }
 
 // RestartDirewolf stops and starts Direwolf with the given config.
@@ -192,6 +196,7 @@ func (m *DirewolfManager) RestartDirewolf(configPath string) error {
 		return err
 	}
 
+	// Give the process time to fully exit
 	time.Sleep(500 * time.Millisecond)
 
 	_, err := m.StartDirewolf(configPath)
@@ -202,7 +207,7 @@ func (m *DirewolfManager) RestartDirewolf(configPath string) error {
 func (m *DirewolfManager) IsRunning() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.process != nil
+	return m.process != nil && m.cmd != nil && m.cmd.ProcessState == nil
 }
 
 // ReadConfig returns the contents of the current Direwolf config file.
@@ -232,4 +237,30 @@ func WriteConfig(path, content string) error {
 // LogChannel returns the channel for log streaming.
 func (m *DirewolfManager) LogChannel() <-chan string {
 	return m.logChannel
+}
+
+// tailLogFile reads the log file and pushes new lines to the log channel for SSE streaming.
+// It takes ownership of closing the file when done.
+func (m *DirewolfManager) tailLogFile(f *os.File) {
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		select {
+		case m.logChannel <- line:
+		default:
+			// Channel full, drop oldest line to keep up
+			select {
+			case <-m.logChannel:
+			}
+			m.logChannel <- line
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		m.logChannel <- fmt.Sprintf("ERROR: scanner error: %v", err)
+	}
 }
