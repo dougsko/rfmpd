@@ -110,7 +110,7 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 		return nil, err
 	}
 	m.logFilePath = filepath.Join(logDir, "direwolf.log")
-	f, err := os.OpenFile(m.logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(m.logFilePath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0644)
 	if err != nil {
 		return nil, err
 	}
