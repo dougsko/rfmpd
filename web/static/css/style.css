@@ -202,6 +202,32 @@ body {
     background: var(--accent-hover);
 }
 
+.btn-sm {
+    padding: var(--spacing-xs) var(--spacing-md);
+    font-size: var(--font-size-xs);
+    border-radius: 9999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.btn-sm:hover {
+    opacity: 0.85;
+}
+
+.btn-sm.btn-primary {
+    background: var(--accent-color);
+    color: white;
+}
+
+.btn-sm.btn-danger {
+    background: var(--danger-color);
+    color: #fff;
+}
+
 /* App Container */
 .app-container {
     display: flex;
@@ -1087,11 +1113,23 @@ body {
 /* Direwolf Panel */
 .direwolf-status-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
+    justify-content: flex-start;
+    gap: var(--spacing-sm);
     margin-bottom: var(--spacing-md);
     font-size: var(--font-size-sm);
+}
+
+.direwolf-status-row .direwolf-status-value {
+    flex: 0 0 auto;
+    padding: 2px var(--spacing-md);
+}
+
+.direwolf-status-actions {
+    display: flex;
+    gap: var(--spacing-sm);
+    margin-left: auto;
 }
 
 .direwolf-status-value {
@@ -1139,6 +1177,32 @@ body {
 .direwolf-config-editor:focus {
     outline: none;
     border-color: var(--accent-color);
+}
+
+.direwolf-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.direwolf-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.direwolf-section h3 {
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin: 0;
+}
+
+.direwolf-section h3 .btn-sm {
+    font-size: var(--font-size-xs);
+    padding: 2px var(--spacing-sm);
 }
 
 .direwolf-logs {

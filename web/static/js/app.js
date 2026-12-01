@@ -1439,9 +1439,11 @@ function renderSettingsForm(cfg) {
                 <div class="direwolf-status-row">
                     <span class="direwolf-status-label">Status:</span>
                     <span class="direwolf-status-value" id="dw-status">Loading...</span>
-                    <button class="btn btn-sm" id="dw-start-btn">Start</button>
-                    <button class="btn btn-sm" id="dw-stop-btn">Stop</button>
-                    <button class="btn btn-sm" id="dw-restart-btn">Restart</button>
+                    <div class="direwolf-status-actions">
+                        <button class="btn btn-sm" id="dw-start-btn">Start</button>
+                        <button class="btn btn-sm" id="dw-stop-btn">Stop</button>
+                        <button class="btn btn-sm" id="dw-restart-btn">Restart</button>
+                    </div>
                 </div>
                 <div class="direwolf-section">
                     <h3>Configuration</h3>
@@ -1467,6 +1469,37 @@ function renderSettingsForm(cfg) {
             if (target) target.classList.add('active');
             if (tab.dataset.tab === 'direwolf') {
                 loadDirewolfPanel();
+                // Wire up direwolf buttons (one-time)
+                const panel = document.getElementById('tab-direwolf');
+                if (panel && !panel.dataset.wired) {
+                    panel.dataset.wired = 'true';
+                    const startBtn = document.getElementById('dw-start-btn');
+                    const stopBtn = document.getElementById('dw-stop-btn');
+                    const restartBtn = document.getElementById('dw-restart-btn');
+                    const saveBtn = document.getElementById('dw-save-config-btn');
+                    const toggleBtn = document.getElementById('dw-logs-toggle');
+
+                    startBtn.addEventListener('click', () => {
+                        apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({}) }).catch(e => showToast('Failed to start Direwolf: ' + e.message));
+                    });
+                    stopBtn.addEventListener('click', () => {
+                        apiCall('/direwolf/stop', { method: 'POST' }).catch(e => showToast('Failed to stop Direwolf: ' + e.message));
+                    });
+                    restartBtn.addEventListener('click', () => {
+                        apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({}) }).catch(e => showToast('Failed to restart Direwolf: ' + e.message));
+                    });
+                    saveBtn.addEventListener('click', () => {
+                        const editor = document.getElementById('dw-config-editor');
+                        if (editor) {
+                            const content = editor.value;
+                            apiCall('/direwolf/config', { method: 'PUT', body: JSON.stringify({ content }) }).catch(e => showToast('Failed to save config: ' + e.message));
+                        }
+                    });
+                    toggleBtn.addEventListener('click', () => {
+                        app.state.dwLogsPaused = !app.state.dwLogsPaused;
+                        toggleBtn.textContent = app.state.dwLogsPaused ? 'Resume' : 'Pause';
+                    });
+                }
             }
         });
     });
