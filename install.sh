@@ -1,11 +1,11 @@
 #!/bin/bash
-# rfmpd Installation Script
+# rfmpd Installation Script (Separated Architecture)
 # Usage: curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #    or: wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #
-# Installs rfmpd as a Podman quadlet (container). Works with or without root;
-# paths adapt to the invoking user. Does NOT start Direwolf -- rfmpd manages it
-# from the web UI (Settings -> Direwolf).
+# Installs rfmpd binary directly and manages Direwolf as a separate host process.
+# rfmpd starts/stops/restarts Direwolf via Go's process management.
+# No containers, no packages - just a single binary.
 
 set -euo pipefail
 
@@ -16,42 +16,110 @@ log_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 log_warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error()   { echo -e "${RED}[ERROR]${NC} $*"; }
 
-# Prompt that works when stdin is a pipe (curl|bash): read from /dev/tty.
+# Prompt that works when stdin is a pipe (curl|bash): read from /dev/tty if available, otherwise use echo.
 ask() {
   local prompt="$1" var="$2" default="${3:-}" reply=""
-  if [[ -t 0 ]]; then
+  if [[ -t 0 && -t 1 ]]; then
     read -rp "$prompt" reply
-  elif [[ -r /dev/tty ]]; then
+  elif { true < /dev/tty; } 2>/dev/null; then
     read -r -p "$prompt" reply </dev/tty
+  else
+    # Non-interactive: use default
+    reply="$default"
   fi
   [[ -z "$reply" && -n "$default" ]] && reply="$default"
   eval "$var=\"\$reply\""
+}
+
+# ---------- detect OS & package manager ----------
+detect_os() {
+  if [[ -f /etc/os-release ]]; then
+    . /etc/os-release
+    OS_ID="${ID}"
+    OS_VERSION="${VERSION_ID:-}"
+    OS_NAME="${PRETTY_NAME:-$ID}"
+  else
+    OS_ID="unknown"
+    OS_VERSION=""
+    OS_NAME="Unknown"
+  fi
+  log_info "Detected OS: $OS_NAME ($OS_ID $OS_VERSION)"
+}
+
+detect_package_manager() {
+  if command -v apt-get >/dev/null 2>&1; then
+    PKG_MGR="apt"
+    PKG_INSTALL="apt-get update && apt-get install -y"
+    PKG_DIREWOLF="direwolf"
+  elif command -v apk >/dev/null 2>&1; then
+    PKG_MGR="apk"
+    PKG_INSTALL="apk add"
+    PKG_DIREWOLF="direwolf"
+  elif command -v dnf >/dev/null 2>&1; then
+    PKG_MGR="dnf"
+    PKG_INSTALL="dnf install -y"
+    PKG_DIREWOLF="direwolf"
+  elif command -v yum >/dev/null 2>&1; then
+    PKG_MGR="yum"
+    PKG_INSTALL="yum install -y"
+    PKG_DIREWOLF="direwolf"
+  elif command -v pacman >/dev/null 2>&1; then
+    PKG_MGR="pacman"
+    PKG_INSTALL="pacman -S --noconfirm"
+    PKG_DIREWOLF="direwolf"
+  else
+    PKG_MGR="unknown"
+    PKG_INSTALL=""
+    PKG_DIREWOLF="direwolf"
+  fi
+  if [[ "$PKG_MGR" != "unknown" ]]; then
+    log_info "Package manager: $PKG_MGR"
+  else
+    log_warn "Could not detect package manager. You'll need to install Direwolf manually."
+  fi
 }
 
 # ---------- mode & paths ----------
 IS_ROOT=false
 [[ $EUID -eq 0 ]] && IS_ROOT=true
 
+# Default paths for the invoking user (non-root).
+BIN_DIR="$HOME/.local/bin"
 CONFIG_DIR="$HOME/.config/rfmpd"
-QUADLET_DIR="$HOME/.config/containers/systemd"
+DATA_DIR="$HOME/.local/share/rfmpd"
+LOG_DIR="$HOME/.local/share/rfmpd/logs"
+SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 RFMPD_USER="$USER"
+
+# System paths when root.
 if [[ "$IS_ROOT" == "true" ]]; then
+  BIN_DIR="/usr/local/bin"
   CONFIG_DIR="/etc/rfmpd"
-  QUADLET_DIR="/etc/containers/systemd"
+  DATA_DIR="/var/lib/rfmpd"
+  LOG_DIR="/var/log/rfmpd"
+  SYSTEMD_USER_DIR=""  # not used for system services
   RFMPD_USER="rfmpd"
 fi
 
+# ---------- state ----------
 AUDIO_CARD=""
 AUDIO_DEVICE=""
 
 # ---------- steps ----------
-require_podman() {
-  command -v podman >/dev/null 2>&1 || { log_error "podman is not installed. Install podman first."; exit 1; }
-  log_success "podman: $(podman --version 2>/dev/null || echo present)"
+require_go() {
+  if ! command -v go >/dev/null 2>&1; then
+    log_warn "Go is not installed. Will download prebuilt binary instead."
+    return 1
+  fi
+  log_success "Go found: $(go version 2>/dev/null | awk '{print $3}')"
+  return 0
 }
 
 detect_audio() {
-  command -v arecord >/dev/null 2>&1 || { log_warn "arecord not found (alsa-utils); skipping audio detection."; return 1; }
+  if ! command -v arecord >/dev/null 2>&1; then
+    log_warn "arecord not found (alsa-utils); skipping audio detection."
+    return 1
+  fi
   local out
   out=$(arecord -l 2>/dev/null | grep -E '^card [0-9]+:' || true)
   [[ -z "$out" ]] && { log_warn "arecord reported no capture devices."; return 1; }
@@ -77,17 +145,53 @@ detect_audio() {
   log_error "Invalid selection."; return 1
 }
 
+check_direwolf() {
+  if command -v direwolf >/dev/null 2>&1; then
+    log_success "Direwolf found: $(direwolf -v 2>&1 | head -1)"
+    return 0
+  fi
+  log_warn "Direwolf not found in PATH."
+  return 1
+}
+
+prompt_direwolf_install() {
+  check_direwolf && return 0
+  echo
+  log_info "Direwolf is required for radio operation."
+  if [[ "$PKG_MGR" != "unknown" ]]; then
+    ask "Install Direwolf now via $PKG_MGR? (Y/n): " yn "Y"
+    if [[ "$yn" =~ ^[Yy]$ ]]; then
+      log_info "Installing Direwolf..."
+      if [[ "$IS_ROOT" == "true" ]]; then
+        eval "$PKG_INSTALL $PKG_DIREWOLF"
+      else
+        eval "sudo $PKG_INSTALL $PKG_DIREWOLF"
+      fi
+      if check_direwolf; then
+        log_success "Direwolf installed successfully."
+        return 0
+      else
+        log_error "Direwolf installation failed."
+        return 1
+      fi
+    fi
+  else
+    log_info "Please install Direwolf manually (e.g., 'apt install direwolf' or 'apk add direwolf')."
+  fi
+  return 1
+}
+
 ensure_user() {
   if [[ "$IS_ROOT" != "true" ]]; then
-    log_info "Non-root install; rfmpd will run as user '$USER'."
+    log_info "Running as non-root user '$USER'. rfmpd will run as this user."
     return
   fi
   if id "$RFMPD_USER" >/dev/null 2>&1; then
     log_info "User '$RFMPD_USER' exists."
   else
     log_info "Creating system user '$RFMPD_USER'..."
-    useradd --system --home-dir /var/lib/rfmpd --shell /usr/sbin/nologin "$RFMPD_USER" 2>/dev/null \
-      || useradd --system --home-dir /var/lib/rfmpd "$RFMPD_USER"
+    useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$RFMPD_USER" 2>/dev/null \
+      || useradd --system --home-dir "$DATA_DIR" "$RFMPD_USER"
     log_success "Created user '$RFMPD_USER'."
   fi
   for g in audio dialout plugdev; do
@@ -96,8 +200,49 @@ ensure_user() {
 }
 
 create_dirs() {
-  mkdir -p "$CONFIG_DIR" "$QUADLET_DIR"
-  log_info "Ensured: $CONFIG_DIR , $QUADLET_DIR"
+  mkdir -p "$BIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$LOG_DIR"
+  if [[ "$IS_ROOT" != "true" ]]; then
+    mkdir -p "$SYSTEMD_USER_DIR"
+  fi
+  log_info "Ensured directories: $BIN_DIR, $CONFIG_DIR, $DATA_DIR, $LOG_DIR"
+}
+
+install_rfmpd_binary() {
+  local binary_path="$BIN_DIR/rfmpd"
+  local display_binary_path="$BIN_DIR/rfmp-display"
+  
+  # Priority: 1) local binary in script dir, 2) build from source, 3) download
+  local script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo ".")"
+  
+  if [[ -f "$script_dir/rfmpd" && -x "$script_dir/rfmpd" ]]; then
+    log_info "Using local rfmpd binary from $script_dir/rfmpd"
+    cp "$script_dir/rfmpd" "$binary_path"
+    [[ -f "$script_dir/rfmp-display" ]] && cp "$script_dir/rfmp-display" "$display_binary_path"
+  elif [[ -f "go.mod" && -f "main.go" ]]; then
+    log_info "Building rfmpd from source..."
+    require_go || { log_error "Go required to build from source."; return 1; }
+    go build -ldflags="-s -w" -o "$binary_path" . || { log_error "Build failed."; return 1; }
+    go build -ldflags="-s -w" -o "$display_binary_path" ./cmd/rfmp-display || { log_error "Display build failed."; return 1; }
+  else
+    log_info "Downloading prebuilt rfmpd binary..."
+    local arch="$(uname -m)"
+    case "$arch" in
+      x86_64) arch="amd64" ;;
+      aarch64) arch="arm64" ;;
+      armv7l) arch="armv7" ;;
+      *) log_error "Unsupported architecture: $arch"; return 1 ;;
+    esac
+    # Download from GitHub releases (this requires curl)
+    log_error "Prebuilt binary download not yet implemented. Please build from source."
+    return 1
+  fi
+  
+  chmod +x "$binary_path" "$display_binary_path"
+  if [[ "$IS_ROOT" == "true" ]]; then
+    chown "$RFMPD_USER:$RFMPD_USER" "$binary_path" "$display_binary_path" 2>/dev/null || true
+  fi
+  log_success "Installed rfmpd to $binary_path"
+  log_success "Installed rfmp-display to $display_binary_path"
 }
 
 write_rfmpd_config() {
@@ -108,7 +253,7 @@ write_rfmpd_config() {
     [[ "$ow" != "y" && "$ow" != "Y" ]] && return 0
   fi
   ask "Callsign (default N0CALL): " CALLSIGN "N0CALL"
-  # Container-internal paths (rfmpd runs inside the container).
+  # Host paths (rfmpd runs natively on host)
   cat > "$cfg" <<EOF
 # RFMP Daemon Configuration (generated by install.sh)
 
@@ -136,7 +281,7 @@ sync:
   sync_interval_max: 600
 
 storage:
-  database_path: "/var/lib/rfmpd/messages.db"
+  database_path: "$DATA_DIR/messages.db"
 
 api:
   host: "0.0.0.0"
@@ -146,7 +291,7 @@ api:
 
 logging:
   level: "INFO"
-  file: "/var/log/rfmpd/rfmpd.log"
+  file: "$LOG_DIR/rfmpd.log"
   max_size: 10485760
   backup_count: 5
 
@@ -154,7 +299,9 @@ direwolf:
   config_path: ""
   restart_on_config_change: true
 EOF
-  [[ "$IS_ROOT" == "true" ]] && chown "$RFMPD_USER:$RFMPD_USER" "$cfg" 2>/dev/null || true
+  if [[ "$IS_ROOT" == "true" ]]; then
+    chown "$RFMPD_USER:$RFMPD_USER" "$cfg" 2>/dev/null || true
+  fi
   log_success "Wrote $cfg"
 }
 
@@ -183,10 +330,10 @@ KISSPORT=8001
 # Modem baud rate.
 MODEM=1200
 
-# Your callsign.
+# Callsign.
 MYCALL=N0CALL
 
-# PTT via Hamlib/wfview on localhost:4533 (host networking).
+# PTT via Hamlib/wfview on localhost:4533.
 # PTT=...
 
 # Forward error correction.
@@ -199,59 +346,69 @@ EOF
   echo "$target"
 }
 
-install_quadlet() {
-  local q="$QUADLET_DIR/rfmpd.container"
-  if [[ -f "$q" ]]; then
-    log_info "Quadlet exists: $q"
-    ask "Overwrite? (y/N): " ow "N"
-    [[ "$ow" != "y" && "$ow" != "Y" ]] && return 0
-  fi
-
-  local podman_args="--security-opt label=disable --network=host"
-  [[ -n "$AUDIO_CARD" && -n "$AUDIO_DEVICE" ]] && podman_args="$podman_args --device /dev/snd"
-
-  local dw_path dw_volume=""
-  dw_path=$(find_or_create_direwolf_config || true)
-  [[ -n "$dw_path" ]] && dw_volume="Volume=$dw_path:/root/direwolf.conf:z"
-
-  cat > "$q" <<EOF
+install_systemd_service() {
+  if [[ "$IS_ROOT" == "true" ]]; then
+    # System service
+    local svc="/etc/systemd/system/rfmpd.service"
+    if [[ -f "$svc" ]]; then
+      log_info "Service exists: $svc"
+      ask "Overwrite? (y/N): " ow "N"
+      [[ "$ow" != "y" && "$ow" != "Y" ]] && return 0
+    fi
+    cat > "$svc" <<EOF
 [Unit]
 Description=RF Microblog Protocol (RFMP) Daemon
 After=network-online.target
 Wants=network-online.target
 
-[Container]
-Image=ghcr.io/dougsko/rfmpd:latest
-ContainerName=rfmpd
-Network=host
-Exec=-c /etc/rfmpd/config.yaml
-PodmanArgs=$podman_args
-Volume=$CONFIG_DIR/config.yaml:/etc/rfmpd/config.yaml:z
-Volume=rfmpd-data:/var/lib/rfmpd:z
-Volume=rfmpd-log:/var/log/rfmpd:z
-$dw_volume
-
 [Service]
+Type=simple
+User=$RFMPD_USER
+Group=$RFMPD_USER
+ExecStart=$BIN_DIR/rfmpd -c $CONFIG_DIR/config.yaml
 Restart=always
 RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable rfmpd.service
+    log_success "Installed system service: $svc"
+  else
+    # User service
+    local svc="$SYSTEMD_USER_DIR/rfmpd.service"
+    if [[ -f "$svc" ]]; then
+      log_info "Service exists: $svc"
+      ask "Overwrite? (y/N): " ow "N"
+      [[ "$ow" != "y" && "$ow" != "Y" ]] && return 0
+    fi
+    cat > "$svc" <<EOF
+[Unit]
+Description=RF Microblog Protocol (RFMP) Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$BIN_DIR/rfmpd -c $CONFIG_DIR/config.yaml
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=default.target
 EOF
-  [[ "$IS_ROOT" == "true" ]] && chown "$RFMPD_USER:$RFMPD_USER" "$q" 2>/dev/null || true
-  log_success "Wrote $q"
-}
-
-enable_quadlet() {
-  if [[ "$IS_ROOT" == "true" ]]; then
-    systemctl daemon-reload
-    systemctl enable rfmpd.container
-    log_success "Enabled rfmpd quadlet (system)."
-  else
-    systemctl --user daemon-reload
-    systemctl --user enable rfmpd.container
-    log_success "Enabled rfmpd quadlet (user)."
-    log_info "For persistence across logout: loginctl enable-linger $USER"
+    if systemctl --user daemon-reload 2>/dev/null && systemctl --user enable rfmpd.service 2>/dev/null; then
+      log_success "Installed user service: $svc"
+      log_info "For persistence across logout: loginctl enable-linger $USER"
+    else
+      log_warn "Could not enable systemd user service (no D-Bus session)."
+      log_warn "You can still start rfmpd manually with: $BIN_DIR/rfmpd -c $CONFIG_DIR/config.yaml"
+    fi
   fi
 }
 
@@ -260,27 +417,50 @@ main() {
   echo
   echo "============================================================"
   echo "           RFMP Daemon (rfmpd) Installation"
+  echo "         (Separated Architecture - No Containers)"
   echo "============================================================"
   echo
-  require_podman
+  detect_os
+  detect_package_manager
   echo
   if [[ "$IS_ROOT" == "true" ]]; then
     log_info "Mode: system (root)."
   else
     log_info "Mode: user-local (as '$USER')."
   fi
+
+  # 1. Check/install Direwolf
+  log_info "Step 1/6: Checking for Direwolf..."
+  prompt_direwolf_install || true
+  echo
+
+  # 2. Audio device
+  log_info "Step 2/6: Audio device detection..."
   detect_audio || true
   echo
+
+  # 3. User & directories
+  log_info "Step 3/6: Setting up user and directories..."
   ensure_user
-  echo
   create_dirs
   echo
+
+  # 4. Install rfmpd binary
+  log_info "Step 4/6: Installing rfmpd binary..."
+  install_rfmpd_binary
+  echo
+
+  # 5. Write config
+  log_info "Step 5/6: Writing configuration..."
   write_rfmpd_config
+  find_or_create_direwolf_config
   echo
-  install_quadlet
+
+  # 6. Install systemd service
+  log_info "Step 6/6: Installing systemd service..."
+  install_systemd_service
   echo
-  enable_quadlet
-  echo
+
   echo "============================================================"
   echo "                    Installation Complete"
   echo "============================================================"
@@ -297,7 +477,7 @@ main() {
   echo "  4. Open http://localhost:8080 and use Settings -> Direwolf to"
   echo "     start/stop/restart Direwolf, edit its config, and watch logs (SSE)."
   echo
-  log_info "Direwolf is NOT started automatically."
+  log_info "Direwolf is managed by rfmpd as a separate host process."
   echo
 }
 
