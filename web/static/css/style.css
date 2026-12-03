@@ -1253,6 +1253,13 @@ body {
     background: var(--bg-tertiary);
 }
 
+.app-version {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    text-align: center;
+    margin-bottom: var(--spacing-xs);
+    opacity: 0.6;
+}
 
 /* Update button styling */
 .btn-update-available {

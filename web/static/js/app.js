@@ -67,6 +67,7 @@ function initializeElements() {
 
         // App container
         app: document.getElementById('app'),
+        appVersion: document.getElementById('appVersion'),
 
         // Header
         menuBtn: document.getElementById('menuBtn'),
@@ -442,6 +443,7 @@ async function startApp() {
     loadMessages();
     loadChannels();
     loadNodes();
+    loadVersion();
 
     // Refresh data periodically
     setInterval(updateStats, 30000); // Every 30 seconds
@@ -743,6 +745,17 @@ async function loadNodes() {
         app.elements.activeNodes.textContent = nodes.length;
     } catch (error) {
         console.error('Failed to load nodes:', error);
+    }
+}
+
+async function loadVersion() {
+    try {
+        const data = await apiCall('/version', { silent: true });
+        if (data && data.version) {
+            app.elements.appVersion.textContent = `v${data.version}`;
+        }
+    } catch (error) {
+        console.error('Failed to load version:', error);
     }
 }
 
