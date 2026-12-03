@@ -48,7 +48,6 @@ Packages install system-wide and create a dedicated `rfmpd` system user
 | `/var/log/rfmpd/rfmpd.log` | Log file |
 | `/lib/systemd/system/rfmpd.service` | Daemon systemd unit |
 | `/lib/systemd/system/direwolf@.service` | Direwolf template unit |
-| `/usr/lib/udev/rules.d/99-rfmp-radio.rules` | USB device detection rules |
 
 On Alpine, OpenRC service scripts are installed under `/etc/init.d/` and mdev
 rules under `/etc/mdev.conf.d/` instead of systemd + udev.
@@ -75,7 +74,6 @@ Instance names contain no hyphens to avoid systemd device path escaping issues.
 
 ```
 1. USB device appears
-2. udev matches vendor:product ID in 99-rfmp-radio.rules
 3. udev creates stable symlink (e.g. /dev/digirig)
 4. udev sets SYSTEMD_WANTS=direwolf@digirig.service
 5. systemd starts direwolf@digirig.service
@@ -170,8 +168,6 @@ matches the device on plug, direwolf starts, rfmpd reconnects.
 ## 6. udev Rules
 
 ```
-# /usr/lib/udev/rules.d/99-rfmp-radio.rules
-
 ACTION=="add", SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", \
     SYMLINK+="digirig", TAG+="systemd", ENV{SYSTEMD_WANTS}+="direwolf@digirig.service"
 ```
@@ -215,7 +211,6 @@ To add support for a new radio interface:
 1. Create `radio/direwolf-<name>.conf` with the appropriate audio device,
    modem speed, and PTT settings. Use no hyphens in `<name>`.
 
-2. Add a udev rule to `radio/99-rfmp-radio.rules`:
    ```
    ACTION=="add", SUBSYSTEM=="tty", ATTRS{idVendor}=="XXXX", ATTRS{idProduct}=="YYYY", \
        SYMLINK+="<name>", TAG+="systemd", ENV{SYSTEMD_WANTS}+="direwolf@<name>.service"

@@ -35,7 +35,6 @@ sudo cp systemd/direwolf@.service /lib/systemd/system/
 sudo systemctl daemon-reload
 
 # Install udev rules
-sudo cp udev/99-rfmp-radio.rules /usr/lib/udev/rules.d/
 sudo udevadm control --reload-rules
 
 # Enable SPI/I2C overlays for display hardware (reboot required)
@@ -80,7 +79,6 @@ sudo rm -rf /etc/rfmpd
 sudo rm /lib/systemd/system/rfmpd.service \
         /lib/systemd/system/rfmp-display.service \
         /lib/systemd/system/direwolf@.service
-sudo rm /usr/lib/udev/rules.d/99-rfmp-radio.rules
 sudo rm -rf /usr/share/rfmpd
 sudo userdel rfmpd
 sudo rm -rf /var/lib/rfmpd /var/log/rfmpd

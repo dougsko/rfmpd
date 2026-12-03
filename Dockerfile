@@ -56,12 +56,11 @@ COPY --from=build-arm64 /out/rfmpd ./rfmpd
 COPY --from=build-arm64 /out/rfmp-display ./rfmp-display
 COPY config.yaml.example ./config.yaml
 COPY radio/direwolf-*.conf ./
-COPY radio/99-rfmp-radio.rules ./
 COPY packaging/systemd/ ./systemd/
 COPY packaging/deb/ ./deb/
 COPY packaging/scripts/enable-overlays.sh ./enable-overlays.sh
 RUN mkdir -p /out pkg/DEBIAN pkg/usr/bin pkg/etc/rfmpd/direwolf \
-      pkg/lib/systemd/system pkg/usr/lib/udev/rules.d pkg/usr/share/rfmpd && \
+      pkg/lib/systemd/system pkg/usr/share/rfmpd && \
     cp rfmpd pkg/usr/bin/rfmpd && chmod 755 pkg/usr/bin/rfmpd && \
     cp rfmp-display pkg/usr/bin/rfmp-display && chmod 755 pkg/usr/bin/rfmp-display && \
     cp config.yaml pkg/etc/rfmpd/config.yaml && \
@@ -69,7 +68,6 @@ RUN mkdir -p /out pkg/DEBIAN pkg/usr/bin pkg/etc/rfmpd/direwolf \
     cp systemd/rfmpd.service pkg/lib/systemd/system/ && \
     cp systemd/rfmp-display.service pkg/lib/systemd/system/ && \
     cp systemd/direwolf@.service pkg/lib/systemd/system/ && \
-    cp 99-rfmp-radio.rules pkg/usr/lib/udev/rules.d/ && \
     cp enable-overlays.sh pkg/usr/share/rfmpd/enable-overlays.sh && \
     chmod 755 pkg/usr/share/rfmpd/enable-overlays.sh && \
     cp deb/conffiles pkg/DEBIAN/conffiles && \
@@ -98,12 +96,11 @@ COPY --from=build-amd64 /out/rfmpd ./rfmpd
 COPY --from=build-amd64 /out/rfmp-display ./rfmp-display
 COPY config.yaml.example ./config.yaml
 COPY radio/direwolf-*.conf ./
-COPY radio/99-rfmp-radio.rules ./
 COPY packaging/systemd/ ./systemd/
 COPY packaging/deb/ ./deb/
 COPY packaging/scripts/enable-overlays.sh ./enable-overlays.sh
 RUN mkdir -p /out pkg/DEBIAN pkg/usr/bin pkg/etc/rfmpd/direwolf \
-      pkg/lib/systemd/system pkg/usr/lib/udev/rules.d pkg/usr/share/rfmpd && \
+      pkg/lib/systemd/system pkg/usr/share/rfmpd && \
     cp rfmpd pkg/usr/bin/rfmpd && chmod 755 pkg/usr/bin/rfmpd && \
     cp rfmp-display pkg/usr/bin/rfmp-display && chmod 755 pkg/usr/bin/rfmp-display && \
     cp config.yaml pkg/etc/rfmpd/config.yaml && \
@@ -111,7 +108,6 @@ RUN mkdir -p /out pkg/DEBIAN pkg/usr/bin pkg/etc/rfmpd/direwolf \
     cp systemd/rfmpd.service pkg/lib/systemd/system/ && \
     cp systemd/rfmp-display.service pkg/lib/systemd/system/ && \
     cp systemd/direwolf@.service pkg/lib/systemd/system/ && \
-    cp 99-rfmp-radio.rules pkg/usr/lib/udev/rules.d/ && \
     cp enable-overlays.sh pkg/usr/share/rfmpd/enable-overlays.sh && \
     chmod 755 pkg/usr/share/rfmpd/enable-overlays.sh && \
     cp deb/conffiles pkg/DEBIAN/conffiles && \
@@ -144,12 +140,11 @@ COPY --from=build-arm64 /out/rfmpd ./rfmpd
 COPY --from=build-arm64 /out/rfmp-display ./rfmp-display
 COPY config.yaml.example ./config.yaml
 COPY radio/direwolf-*.conf ./
-COPY radio/99-rfmp-radio.rules ./
 COPY packaging/systemd/ ./systemd/
 COPY packaging/rpm/rfmpd.spec ./rfmpd.spec
 COPY packaging/scripts/enable-overlays.sh ./enable-overlays.sh
 RUN mkdir -p /out /root/rpmbuild/SOURCES /root/rpmbuild/SPECS /root/rpmbuild/BUILD /root/rpmbuild/RPMS /root/rpmbuild/SRPMS && \
-    cp rfmpd rfmp-display config.yaml direwolf-*.conf 99-rfmp-radio.rules enable-overlays.sh \
+    cp rfmpd rfmp-display config.yaml direwolf-*.conf enable-overlays.sh \
        systemd/rfmpd.service systemd/rfmp-display.service systemd/direwolf@.service /root/rpmbuild/SOURCES/ && \
     sed -e "s/%{pkg_name}/${NAME}/" -e "s/%{pkg_version}/${VERSION}/" \
         -e "s/%{pkg_summary}/${SUMMARY}/" -e "s/%{pkg_license}/${LICENSE}/" \
@@ -174,12 +169,11 @@ COPY --from=build-amd64 /out/rfmpd ./rfmpd
 COPY --from=build-amd64 /out/rfmp-display ./rfmp-display
 COPY config.yaml.example ./config.yaml
 COPY radio/direwolf-*.conf ./
-COPY radio/99-rfmp-radio.rules ./
 COPY packaging/systemd/ ./systemd/
 COPY packaging/rpm/rfmpd.spec ./rfmpd.spec
 COPY packaging/scripts/enable-overlays.sh ./enable-overlays.sh
 RUN mkdir -p /out /root/rpmbuild/SOURCES /root/rpmbuild/SPECS /root/rpmbuild/BUILD /root/rpmbuild/RPMS /root/rpmbuild/SRPMS && \
-    cp rfmpd rfmp-display config.yaml direwolf-*.conf 99-rfmp-radio.rules enable-overlays.sh \
+    cp rfmpd rfmp-display config.yaml direwolf-*.conf enable-overlays.sh \
        systemd/rfmpd.service systemd/rfmp-display.service systemd/direwolf@.service /root/rpmbuild/SOURCES/ && \
     sed -e "s/%{pkg_name}/${NAME}/" -e "s/%{pkg_version}/${VERSION}/" \
         -e "s/%{pkg_summary}/${SUMMARY}/" -e "s/%{pkg_license}/${LICENSE}/" \
@@ -276,19 +270,18 @@ COPY --from=build-amd64 /out/rfmpd ./amd64/rfmpd
 COPY --from=build-amd64 /out/rfmp-display ./amd64/rfmp-display
 COPY config.yaml.example ./config.yaml
 COPY radio/direwolf-*.conf ./
-COPY radio/99-rfmp-radio.rules ./
 COPY packaging/systemd/ ./systemd/
 COPY packaging/INSTALL.md ./INSTALL.md
 RUN mkdir -p /out && \
     for arch in arm64 amd64; do \
       dir="${NAME}-${VERSION}-linux-${arch}"; \
-      mkdir -p "${dir}/direwolf" "${dir}/systemd" "${dir}/udev"; \
+      mkdir -p "${dir}/direwolf" "${dir}/systemd"; \
       cp "${arch}/rfmpd" "${dir}/rfmpd"; \
       cp "${arch}/rfmp-display" "${dir}/rfmp-display"; \
       cp config.yaml "${dir}/config.yaml"; \
       cp direwolf-*.conf "${dir}/direwolf/"; \
       cp systemd/rfmpd.service systemd/rfmp-display.service systemd/direwolf@.service "${dir}/systemd/"; \
-      cp 99-rfmp-radio.rules "${dir}/udev/"; \
+      cp enable-overlays.sh "${dir}/"; \
       cp INSTALL.md "${dir}/INSTALL.md"; \
       tar czf "/out/${dir}.tar.gz" "${dir}"; \
     done

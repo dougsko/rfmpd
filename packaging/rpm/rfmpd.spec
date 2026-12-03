@@ -24,7 +24,6 @@ cp %{_sourcedir}/direwolf-qmx.conf %{buildroot}/etc/rfmpd/direwolf/
 cp %{_sourcedir}/rfmpd.service %{buildroot}/lib/systemd/system/
 cp %{_sourcedir}/rfmp-display.service %{buildroot}/lib/systemd/system/
 cp %{_sourcedir}/direwolf@.service %{buildroot}/lib/systemd/system/
-cp %{_sourcedir}/99-rfmp-radio.rules %{buildroot}/usr/lib/udev/rules.d/
 cp %{_sourcedir}/enable-overlays.sh %{buildroot}/usr/share/rfmpd/
 
 %files
@@ -37,7 +36,6 @@ cp %{_sourcedir}/enable-overlays.sh %{buildroot}/usr/share/rfmpd/
 /lib/systemd/system/rfmpd.service
 /lib/systemd/system/rfmp-display.service
 /lib/systemd/system/direwolf@.service
-/usr/lib/udev/rules.d/99-rfmp-radio.rules
 /usr/share/rfmpd/enable-overlays.sh
 
 %pre
