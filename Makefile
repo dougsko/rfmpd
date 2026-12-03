@@ -1,16 +1,4 @@
-# Package metadata — single source of truth for all package formats
 VERSION     ?= 0.5.2
-NAME        := rfmpd
-SUMMARY     := RFMP daemon — resilient mesh messaging over AX.25 packet radio
-MAINTAINER  := Doug Prostko
-LICENSE     := MIT
-DEPENDS     := direwolf
-CONFLICTS   := brltty
-
-DOCKER_ARGS := --build-arg VERSION=$(VERSION) \
-	--build-arg NAME=$(NAME) --build-arg "SUMMARY=$(SUMMARY)" \
-	--build-arg "MAINTAINER=$(MAINTAINER)" --build-arg LICENSE=$(LICENSE) \
-	--build-arg DEPENDS=$(DEPENDS) --build-arg CONFLICTS=$(CONFLICTS)
 
 # Build the main binary and display binary
 build: generate
@@ -40,4 +28,4 @@ cover:
 	@echo "Coverage report: coverage.html"
 
 clean:
-	rm -rf $(DIST) $(NAME) rfmp-display coverage.out coverage.html
+	rm -rf rfmpd rfmp-display rfmpd-arm64 rfmp-display-arm64 coverage.out coverage.html

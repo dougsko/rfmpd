@@ -2,6 +2,8 @@
 /rfmpd
 /rfmp-display
 /rf-sim
+/rfmpd-arm64
+/rfmp-display-arm64
 *.exe
 
 # Build output

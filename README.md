@@ -12,9 +12,9 @@ RFMP is a decentralized, append-only microblogging protocol for AX.25 UI frame p
 - Integrated web UI on port 8080
 - SQLite persistent storage (pure Go, no CGo)
 - **Integrated Direwolf management** — start/stop/restart, config editor, live log streaming (SSE) from the web UI
-- Direwolf bundled in the rfmpd container image; rfmpd spawns and manages it as a child process
+- Direwolf runs as a separate host process managed directly by rfmpd via Go's process management
 - Single static binary (~15MB), cross-compiles to ARM
-- **Container-first deployment** via Podman quadlets (systemd units), installed with a one-line script
+- **Direct installation** via install.sh script (no containers, no packages)
 
 ## Quick Start
 
@@ -88,19 +88,49 @@ KISS broker, then verifies message delivery under various conditions:
 network partitions, node crashes, late joiners, and fragmentation.
 
 
-## Container Deployment (Podman Quadlet)
+## Direct Installation (Install Script)
 
-The primary deployment method is a Podman quadlet (`.container` systemd unit).
-The rfmpd image is built from `Dockerfile.container` and bundles the Direwolf
-binary, so rfmpd can spawn and manage Direwolf as a child process.
+The primary installation method is a single binary installation script that:
+
+1. Detects your OS and package manager
+2. Installs the rfmpd binary to your local bin directory
+3. Prompts you to install Direwolf via your package manager if missing
+4. Creates necessary directories for config and logs
+5. Installs a systemd user service (or system service if run as root)
+6. Provides a one-line command to start rfmpd
+
+The install script is designed for non-root use by default, creating user-specific
+directories under $HOME. It does NOT start Direwolf automatically - you'll need to
+start it via the web UI or systemd.
+
+## Running Tests
 
 ```bash
-podman build -f Dockerfile.container -t ghcr.io/dougsko/rfmpd:latest
+# Run unit tests
+go test ./...
+
+# Run protocol simulation (end-to-end)
+go build -o rfmpd . && go build -o rf-sim ./cmd/rf-sim/
+./rf-sim                        # All scenarios, unlimited speed
+./rf-sim --baud 1200            # Simulate 1200 baud VHF channel
+./rf-sim --baud 300             # Simulate 300 baud HF channel
+./rf-sim --verbose              # Show broker frame traffic
+./rf-sim --continuous           # Continuous churn testing
 ```
 
-Create a quadlet (e.g., `/etc/containers/systemd/rfmpd.container`) or use the install.sh script to generate it automatically:
+The simulation spawns multiple rfmpd nodes connected through an in-process
+KISS broker, then verifies message delivery under various conditions:
+network partitions, node crashes, late joiners, and fragmentation.
 
-```ini
+
+## Direct Installation (Podman Quadlet)
+
+The primary deployment method is a Podman quadlet (`.container` systemd unit).
+The rfmpd binary is installed directly on the host system, and rfmpd manages Direwolf as a separate host process.
+
+```bash
+# Install rfmpd first using install.sh, then create this quadlet:
+cat > /etc/containers/systemd/rfmpd.container << EOF
 [Unit]
 Description=RFMP Daemon with Direwolf
 After=network-online.target
@@ -117,9 +147,7 @@ Volume=rfmpd-data:/var/lib/rfmpd:Z
 [Service]
 Restart=always
 RestartSec=5
-
-[Install]
-WantedBy=default.target
+EOF
 ```
 
 Key quadlet options:
@@ -129,66 +157,7 @@ Key quadlet options:
 - `--security-opt label=disable` — needed because Quadlet bind mounts relabel with SELinux
 - Volume `:z` on config — relabels bind-mounted files for SELinux
 
-Direwolf config is discovered from `~/direwolf.conf`, `~/.config/direwolf.conf`,
-`~/config/direwolf.conf`, or `~/config/direwolf/direwolf.conf`. The rfmpd web UI
-(Settings → Direwolf tab) lets you start, stop, restart, edit config, and stream
-Direwolf logs (SSE) without touching the terminal.
-
-## Uninstalling
-
-```bash
-# Debian/Ubuntu — keep config and data
-sudo apt remove rfmpd
-# Debian/Ubuntu — remove everything including config
-sudo apt purge rfmpd
-
-# Fedora/RHEL
-sudo dnf remove rfmpd
-
-# Alpine
-sudo apk del rfmpd
-```
-
-## Supported Hardware
-
-| Interface | Band | Baud | PTT | USB ID |
-|-----------|------|------|-----|--------|
-| Digirig | VHF | 1200 | Serial RTS | `10c4:ea60` |
-| Digirig Lite | VHF | 1200 | CM108 GPIO | `0d8c:0012` (hidraw) |
-| QMX | HF | 300 | Hamlib CAT | `0483:a34c` |
-
-For container deployment, pass `--device /dev/snd` to the quadlet so ALSA
-devices are available inside the container. On SELinux systems, also add
-`--security-opt label=disable` to prevent `user_home_t` denials on bind mounts.
-
-## Configuration
-
-Config file: `/etc/rfmpd/config.yaml` (installed) or `./config.yaml` (dev)
-
-```yaml
-node:
-  callsign: "N0CALL"    # Your callsign (REQUIRED)
-  ssid: 0               # SSID 0-15
-
-network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: 8001
-  offline_mode: false    # true for testing without radio
-
-sync:
-  sync_interval: 60     # SVEC broadcast interval (seconds)
-
-storage:
-  database_path: "/var/lib/rfmpd/messages.db"
-
-api:
-  host: "0.0.0.0"
-  port: 8080
-  cors_origins:
-    - "http://localhost:8080"
-```
-
-Direwolf configuration is discovered from these standard locations:
+Direwolf config is discovered from these standard locations:
 - `~/direwolf.conf`
 - `~/.config/direwolf.conf`
 - `~/config/direwolf.conf`
@@ -216,6 +185,7 @@ The daemon serves a REST API on port 8080 (configurable):
 | `/nodes` | GET | List seen nodes |
 | `/status` | GET | Daemon status and vector clock |
 | `/config/callsign` | GET/POST | Get or set callsign |
+| `/config` | GET/POST | Get or set config |
 | `/stream` | WS | Real-time WebSocket updates |
 
 ```bash
@@ -275,18 +245,6 @@ go build -tags sim -o rfmp-display-sim ./cmd/rfmp-display
 open http://localhost:9090
 ```
 
-The simulator serves a web page at `localhost:9090` with a pixel-accurate 240×320 canvas (scaled 2× to 480×640). Click the canvas to focus, then interact with the keyboard:
-
-| Key | Action |
-|-----|--------|
-| Arrow Up/Down | Navigate lists, scroll messages |
-| Enter | Select channel, send message |
-| Escape | Go back |
-| Any letter | Open compose screen |
-| `n` | Create new channel (from channel list) |
-| `d` | Delete empty channel (from channel list) |
-| Backspace | Delete character in compose |
-
 The display connects to rfmpd via the same REST API and WebSocket as the web UI. Messages sent from either interface appear in both in real-time.
 
 ```bash
@@ -340,7 +298,7 @@ rfmp-go/
 │   └── daemon/                # Main orchestrator (loops, routing, sync)
 ├── web/                       # Embedded web UI (HTML/CSS/JS)
 ├── radio/                     # Direwolf configs and udev rules
-├── packaging/                 # Per-format package metadata (systemd/openrc/mdev/quadlet) + INSTALL.md
+├── packaging/                 # Per-format package metadata (systemd/openrc/mdev) + INSTALL.md
 ├── hardware/                  # Pager hardware: concept, carrier HAT, 3D-printable enclosure
 ├── docs/                      # Protocol specification + RFC
 ├── test_vectors.json          # Protocol conformance test vectors
