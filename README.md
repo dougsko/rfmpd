@@ -14,8 +14,27 @@ RFMP is a decentralized, append-only microblogging protocol for AX.25 UI frame p
 - **Integrated Direwolf management** — start/stop/restart, config editor, live log streaming (SSE) from the web UI
 - Direwolf bundled in the rfmpd container image; rfmpd spawns and manages it as a child process
 - Single static binary (~15MB), cross-compiles to ARM
-- Native packages: `.deb`, `.rpm`, `.apk`, plus tarball
-- **Container-first deployment** via Podman quadlets (systemd units)
+- **Container-first deployment** via Podman quadlets (systemd units), installed with a one-line script
+
+## Quick Start
+
+# Install rfmpd with one line:
+curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
+
+# Or (if you prefer wget):
+# wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
+
+# Or (if you prefer to build from source):
+# make build
+
+# Run in offline mode (no Direwolf needed):
+./rfmpd -c config.yaml.example
+
+# Run with verbose logging:
+./rfmpd -c config.yaml.example -v
+
+# Open the web UI:
+open http://localhost:8080
 
 ## Prerequisites
 
@@ -40,8 +59,8 @@ GOOS=linux GOARCH=arm64 go build -o rfmpd .
 # Cross-compile for Raspberry Pi (ARMv7) / Orange Pi Zero
 GOOS=linux GOARCH=arm GOARM=7 go build -o rfmpd .
 
-# Build all native packages (.deb, .rpm, .apk) for arm64 + amd64 (requires Docker)
-make dist
+# Build from source (stripped binary)
+make build
 ```
 
 `make build` uses `-ldflags "-s -w -X main.version=…"` to strip debug symbols
@@ -68,21 +87,6 @@ The simulation spawns multiple rfmpd nodes connected through an in-process
 KISS broker, then verifies message delivery under various conditions:
 network partitions, node crashes, late joiners, and fragmentation.
 
-## Quick Start
-
-```bash
-# Build for current platform
-make build
-
-# Run in offline mode (no Direwolf needed)
-./rfmpd -c config.yaml.example
-
-# Run with verbose logging
-./rfmpd -c config.yaml.example -v
-
-# Open the web UI
-open http://localhost:8080
-```
 
 ## Container Deployment (Podman Quadlet)
 
@@ -94,7 +98,7 @@ binary, so rfmpd can spawn and manage Direwolf as a child process.
 podman build -f Dockerfile.container -t ghcr.io/dougsko/rfmpd:latest
 ```
 
-Create a quadlet (e.g., `/etc/containers/systemd/rfmpd.container`):
+Create a quadlet (e.g., `/etc/containers/systemd/rfmpd.container`) or use the install.sh script to generate it automatically:
 
 ```ini
 [Unit]
@@ -336,7 +340,7 @@ rfmp-go/
 │   └── daemon/                # Main orchestrator (loops, routing, sync)
 ├── web/                       # Embedded web UI (HTML/CSS/JS)
 ├── radio/                     # Direwolf configs and udev rules
-├── packaging/                 # Per-format package metadata (deb/rpm/apk/systemd/openrc/mdev) + INSTALL.md
+├── packaging/                 # Per-format package metadata (systemd/openrc/mdev/quadlet) + INSTALL.md
 ├── hardware/                  # Pager hardware: concept, carrier HAT, 3D-printable enclosure
 ├── docs/                      # Protocol specification + RFC
 ├── test_vectors.json          # Protocol conformance test vectors
