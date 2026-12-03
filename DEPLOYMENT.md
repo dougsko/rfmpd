@@ -202,18 +202,12 @@ Both nodes must be on the same frequency and able to hear each other.
 
 ## 9. Uninstalling
 
+To remove rfmpd while keeping your configuration and data:
 ```bash
-# Keep config and data
-sudo apt remove rfmpd
-
-# Remove everything including config and data
-sudo apt purge rfmpd
-
-# For Alpine
-sudo apk del rfmpd
+sudo apt remove rfmpd   # or: sudo dnf remove rfmpd  / sudo yum remove rfmpd
 ```
 
-To remove all traces including configuration files:
+To remove everything including configuration and data files:
 ```bash
 rm -rf ~/.local/bin/rfmpd ~/.local/bin/rfmp-display ~/.config/rfmpd ~/.local/share/rfmpd ~/direwolf.conf
 ```
