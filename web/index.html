@@ -45,7 +45,8 @@
                     </div>
                 </div>
             </div>
-            <div class="modal-footer">
+            <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
+                <button id="usernameUpdateBtn" class="btn btn-secondary">Update</button>
                 <button id="startBtn" class="btn btn-primary" disabled>
                     Start Microblogging
                 </button>
@@ -197,11 +198,8 @@
                 <div class="settings-loading">Loading configuration...</div>
             </div>
             <div class="modal-footer settings-footer">
-                <button id="settingsSaveBtn" class="btn btn-primary" disabled>Save &amp; Restart</button>
-                <button id="settingsShutdownBtn" class="btn btn-danger" title="Shutdown device">
-                    <svg class="icon icon-sm"><use href="#icon-power"/></svg>
-                    Shutdown
-                </button>
+                <button id="settingsSaveBtn" class="btn btn-primary" disabled>Save</button>
+                <button id="settingsUpdateBtn" class="btn btn-secondary">Update</button>
             </div>
         </div>
     </div>

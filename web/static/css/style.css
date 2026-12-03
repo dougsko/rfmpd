@@ -1252,3 +1252,18 @@ body {
 .dw-log-line:hover {
     background: var(--bg-tertiary);
 }
+
+
+/* Update button styling */
+.btn-update-available {
+    position: relative;
+    color: var(--success-color);
+    font-weight: bold;
+}
+
+.btn-update-available::after {
+    content: " ●";
+    color: var(--success-color);
+    font-size: 0.8em;
+    vertical-align: middle;
+}

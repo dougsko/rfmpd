@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ type DirewolfManager struct {
 	logFilePath string
 	logChannel  chan string
 	doneChan    chan struct{}
+	logPipe     *io.PipeWriter
 }
 
 // NewDirewolfManager creates a new DirewolfManager.
@@ -134,31 +136,62 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 		return nil, err
 	}
 	m.logFilePath = filepath.Join(logDir, "direwolf.log")
-	f, err := os.OpenFile(m.logFilePath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0644)
+	f, err := os.OpenFile(m.logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		return nil, err
 	}
 	m.logFile = f
 
-	// Use exec.Command with -t 0 to run forever
+	// Use an io.Pipe so Direwolf's stdout/stderr streams to both the log
+	// file and the SSE log channel in real time.
+	pr, pw := io.Pipe()
+
 	cmd := exec.Command("direwolf", "-t", "0", "-c", configPath)
-	cmd.Stdout = f
-	cmd.Stderr = f
+	cmd.Stdout = pw
+	cmd.Stderr = pw
 
 	if err := cmd.Start(); err != nil {
 		f.Close()
+		pw.Close()
 		return nil, err
 	}
 
+	// Close our copy of the write end. The child still holds its inherited
+	// copy, so when the child exits the reader will see EOF.
+	pw.Close()
+
 	m.cmd = cmd
 	m.process = cmd.Process
+	m.logPipe = pw // store to close during StopDirewolf
 	m.doneChan = make(chan struct{})
 
 	// Start goroutine to wait for process and handle cleanup (Go's built-in Wait)
 	go m.waitForProcess()
 
-	// Start goroutine to tail the log file for SSE streaming
-	go m.tailLogFile(f)
+	// Stream pipe output to the log file and SSE channel
+	go func() {
+		defer pr.Close()
+		scanner := bufio.NewScanner(pr)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if _, werr := f.WriteString(line + "\n"); werr != nil {
+				m.logChannel <- fmt.Sprintf("ERROR: log write error: %v", werr)
+				break
+			}
+			select {
+			case m.logChannel <- line:
+			default:
+				select {
+				case <-m.logChannel:
+				}
+				m.logChannel <- line
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			m.logChannel <- fmt.Sprintf("ERROR: scanner error: %v", err)
+		}
+	}()
 
 	return m.process, nil
 }
@@ -169,6 +202,12 @@ func (m *DirewolfManager) waitForProcess() {
 	defer close(m.doneChan)
 
 	err := m.cmd.Wait()
+
+	// Close log file when process exits
+	if m.logFile != nil {
+		m.logFile.Close()
+		m.logFile = nil
+	}
 
 	m.mu.Lock()
 	m.cmd = nil
@@ -188,6 +227,12 @@ func (m *DirewolfManager) StopDirewolf() error {
 	if m.process == nil {
 		m.mu.Unlock()
 		return nil
+	}
+
+	// Close the pipe write end to signal EOF to the reader goroutine
+	if m.logPipe != nil {
+		m.logPipe.Close()
+		m.logPipe = nil
 	}
 
 	// Send SIGINT for graceful shutdown
@@ -263,29 +308,4 @@ func (m *DirewolfManager) LogChannel() <-chan string {
 	return m.logChannel
 }
 
-// tailLogFile reads the log file and pushes new lines to the log channel for SSE streaming.
-// It takes ownership of closing the file when done.
-func (m *DirewolfManager) tailLogFile(f *os.File) {
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
-	for scanner.Scan() {
-		line := scanner.Text()
-		select {
-		case m.logChannel <- line:
-		default:
-			// Channel full, drop oldest line to keep up
-			select {
-			case <-m.logChannel:
-			}
-			m.logChannel <- line
-		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		m.logChannel <- fmt.Sprintf("ERROR: scanner error: %v", err)
-	}
-}
 

@@ -116,7 +116,7 @@ function initializeElements() {
         closeSettingsBtn: document.getElementById('closeSettingsBtn'),
         settingsBody: document.getElementById('settingsBody'),
         settingsSaveBtn: document.getElementById('settingsSaveBtn'),
-        settingsShutdownBtn: document.getElementById('settingsShutdownBtn')
+        settingsUpdateBtn: document.getElementById('settingsUpdateBtn')
     };
 
 }
@@ -350,9 +350,10 @@ function setupEventListeners() {
     if (app.elements.settingsSaveBtn) {
         app.elements.settingsSaveBtn.addEventListener('click', saveSettings);
     }
-    if (app.elements.settingsShutdownBtn) {
-        app.elements.settingsShutdownBtn.addEventListener('click', shutdownDevice);
+    if (app.elements.settingsUpdateBtn) {
+        app.elements.settingsUpdateBtn.addEventListener('click', checkForUpdate);
     }
+    
 
     // Message composition
     app.elements.messageInput.addEventListener('input', handleMessageInput);
@@ -1360,9 +1361,24 @@ async function openSettings() {
         const cfg = await apiCall('/config');
         renderSettingsForm(cfg);
         app.elements.settingsSaveBtn.disabled = false;
+        // Check for updates silently
+        checkForUpdateSilent();
     } catch (e) {
         app.elements.settingsBody.innerHTML = '<div class="settings-error">Failed to load configuration</div>';
     }
+}
+
+function checkForUpdateSilent() {
+    // Check for updates in the background, but don't show notifications
+    fetch(`${app.config.apiUrl}/update/check`, { method: 'GET' })
+        .then(resp => resp.json())
+        .then(data => {
+            if (data.available === "true") {
+                // Update button will show a badge or highlight
+                app.elements.settingsUpdateBtn.classList.add('btn-update-available');
+            }
+        })
+        .catch(() => {});
 }
 
 function closeSettings() {
@@ -1653,27 +1669,73 @@ async function saveSettings() {
             const err = await resp.json().catch(() => ({ detail: 'unknown error' }));
             throw new Error(err.detail || `HTTP ${resp.status}`);
         }
-        showToast('Configuration saved. Daemon restarting...');
+        showToast('Configuration saved.');
         closeSettings();
     } catch (e) {
         showToast('Failed to save configuration: ' + e.message);
     } finally {
         app.elements.settingsSaveBtn.disabled = false;
-        app.elements.settingsSaveBtn.textContent = 'Save & Restart';
+        app.elements.settingsSaveBtn.textContent = 'Save';
     }
 }
 
-async function shutdownDevice() {
-    if (!confirm('Shutdown the device? You will lose connectivity.')) return;
-
+async function checkForUpdate() {
+    const btn = app.elements.settingsUpdateBtn;
+    if (!btn) return;
+    
+    btn.disabled = true;
+    btn.textContent = 'Checking...';
+    
     try {
-        await fetch(`${app.config.apiUrl}/shutdown`, { method: 'POST' });
-        showToast('Shutdown initiated...');
-        closeSettings();
+        const resp = await fetch(`${app.config.apiUrl}/update/check`, { method: 'GET' });
+        if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        
+        if (data.available === "true") {
+            if (confirm(`Update available: ${data.latest_version}\n\n${data.notes || ''}\n\nDownload and install now?`)) {
+                await installUpdate();
+            } else {
+                btn.disabled = false;
+                btn.textContent = 'Update';
+            }
+        } else {
+            showToast(`You're on the latest version (${data.latest_version})`);
+            btn.disabled = false;
+            btn.textContent = 'Update';
+        }
     } catch (e) {
-        showToast('Failed to initiate shutdown');
+        showToast('Failed to check for updates: ' + e.message);
+        btn.disabled = false;
+        btn.textContent = 'Update';
     }
 }
+
+async function installUpdate() {
+    const btn = app.elements.settingsUpdateBtn;
+    if (!btn) return;
+    
+    btn.textContent = 'Installing...';
+    
+    try {
+        const resp = await fetch(`${app.config.apiUrl}/update/install`, { method: 'POST' });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ detail: 'unknown error' }));
+            throw new Error(err.detail || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        
+        showToast(data.message || 'Update installed. Please restart the service.');
+        btn.disabled = false;
+        btn.textContent = 'Update';
+    } catch (e) {
+        showToast('Failed to install update: ' + e.message);
+        btn.disabled = false;
+        btn.textContent = 'Update';
+    }
+}
+
 
 // Add missing styles for no-messages
 const style = document.createElement('style');

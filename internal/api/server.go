@@ -46,6 +46,18 @@ type DaemonInterface interface {
 	DirewolfValidateConfig(configPath string) error
 	DirewolfValidateConfigContent(content string) error
 	DirewolfWriteConfig(configPath string, content string) error
+	// Update management
+	GetLatestRelease() *ReleaseInfo
+	UpdateToLatestRelease() error
+}
+
+// ReleaseInfo holds info about a GitHub release.
+type ReleaseInfo struct {
+	Version     string `json:"tag_name"`
+	Name        string `json:"name"`
+	Body        string `json:"body"`
+	DownloadURL string `json:"browser_download_url"`
+	PublishedAt string `json:"published_at"`
 }
 
 type DatabaseInterface interface {
@@ -152,6 +164,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/config", s.handleConfig)
 	s.mux.HandleFunc("/config/encoding", s.handleEncoding)
 	s.mux.HandleFunc("/shutdown", s.handleShutdown)
+	s.mux.HandleFunc("/version", s.handleVersion)
+	s.mux.HandleFunc("/update/check", s.handleUpdateCheck)
+	s.mux.HandleFunc("/update/install", s.handleUpdateInstall)
 	s.mux.HandleFunc("/stream", s.handleStream)
 	// Direwolf management
 	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)

@@ -438,11 +438,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]string{"detail": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]string{"status": "saved, restarting"})
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			exec.Command("systemctl", "restart", "rfmpd").Start()
-		}()
+		writeJSON(w, 200, map[string]string{"status": "saved"})
 	default:
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 	}
@@ -505,6 +501,53 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(500 * time.Millisecond)
 		exec.Command("shutdown", "-h", "now").Start()
 	}()
+}
+
+func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]string{"version": s.Version})
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	// Call GitHub API to get latest release
+	latest := s.daemon.GetLatestRelease()
+	if latest == nil {
+		writeJSON(w, 500, map[string]string{"error": "failed to get latest release"})
+		return
+	}
+	
+	// Compare versions
+	current := s.Version
+	if latest.Version == "" {
+		// Shouldn't happen, but handle it
+		writeJSON(w, 500, map[string]string{"error": "invalid latest release data"})
+		return
+	}
+	
+	// Compare version strings (assuming semantic versioning)
+	if latest.Version == current {
+		writeJSON(w, 200, map[string]string{
+			"available": "false",
+			"latest_version": latest.Version,
+		})
+		return
+	}
+	
+	writeJSON(w, 200, map[string]string{
+		"available": "true",
+		"latest_version": latest.Version,
+		"download_url": latest.DownloadURL,
+		"notes": latest.Body,
+	})
+}
+
+func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
+	// Download and install latest release
+	if err := s.daemon.UpdateToLatestRelease(); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	
+	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Please restart the service to apply updates"})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

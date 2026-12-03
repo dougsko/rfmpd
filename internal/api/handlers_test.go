@@ -116,6 +116,14 @@ func (m *mockDaemon) DirewolfWriteConfig(configPath string, content string) erro
 	return nil
 }
 
+func (m *mockDaemon) GetLatestRelease() *ReleaseInfo {
+	return nil
+}
+
+func (m *mockDaemon) UpdateToLatestRelease() error {
+	return nil
+}
+
 type mockDB struct {
 	messages    []map[string]interface{}
 	channels    []map[string]interface{}
