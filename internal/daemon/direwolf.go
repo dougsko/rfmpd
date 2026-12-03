@@ -37,6 +37,7 @@ func DiscoverConfigFile() (string, error) {
 	}
 
 	candidates := []string{
+		filepath.Join(home, "direwolf-7300.conf"),
 		filepath.Join(home, "direwolf.conf"),
 		filepath.Join(home, ".config", "direwolf.conf"),
 		filepath.Join(home, "config", "direwolf.conf"),

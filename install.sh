@@ -336,6 +336,7 @@ EOF
 
 find_or_create_direwolf_config() {
   local candidates=(
+    "$HOME/direwolf-7300.conf"
     "$HOME/direwolf.conf"
     "$HOME/.config/direwolf.conf"
     "$HOME/config/direwolf.conf"
