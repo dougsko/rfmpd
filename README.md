@@ -11,9 +11,11 @@ RFMP is a decentralized, append-only microblogging protocol for AX.25 UI frame p
 - REST API and real-time WebSocket updates
 - Integrated web UI on port 8080
 - SQLite persistent storage (pure Go, no CGo)
-- Automatic Direwolf integration via udev
+- **Integrated Direwolf management** — start/stop/restart, config editor, live log streaming (SSE) from the web UI
+- Direwolf bundled in the rfmpd container image; rfmpd spawns and manages it as a child process
 - Single static binary (~15MB), cross-compiles to ARM
 - Native packages: `.deb`, `.rpm`, `.apk`, plus tarball
+- **Container-first deployment** via Podman quadlets (systemd units)
 
 ## Prerequisites
 
@@ -82,37 +84,51 @@ make build
 open http://localhost:8080
 ```
 
-## Installation (Linux)
+## Container Deployment (Podman Quadlet)
 
-Install from a native package — the `.deb`, `.rpm`, and `.apk` packages bundle
-the binary, default config, systemd/OpenRC unit files, Direwolf configs, and
-udev rules. Build them with `make dist` (requires Docker):
-
-```bash
-make dist             # builds .deb, .rpm, .apk, and tarballs in ./dist/
-
-# Debian/Ubuntu/Raspberry Pi OS
-sudo apt install ./dist/rfmpd_*_arm64.deb
-
-# Fedora/RHEL
-sudo dnf install ./dist/rfmpd-*.aarch64.rpm
-
-# Alpine
-sudo apk add --allow-untrusted ./dist/rfmpd-*-aarch64.apk
-```
-
-After install, set your callsign and start the service:
+The primary deployment method is a Podman quadlet (`.container` systemd unit).
+The rfmpd image is built from `Dockerfile.container` and bundles the Direwolf
+binary, so rfmpd can spawn and manage Direwolf as a child process.
 
 ```bash
-sudo nano /etc/rfmpd/config.yaml                       # set callsign
-sudo nano /etc/rfmpd/direwolf/direwolf-digirig.conf    # set MYCALL to match
-sudo systemctl enable --now rfmpd
+podman build -f Dockerfile.container -t ghcr.io/dougsko/rfmpd:latest
 ```
 
-Direwolf starts automatically when a supported radio interface is plugged in
-via USB. For systems without package support, see
-[packaging/INSTALL.md](packaging/INSTALL.md) for the manual tarball flow.
-See [DEPLOYMENT.md](DEPLOYMENT.md) for full details on the hardware lifecycle.
+Create a quadlet (e.g., `/etc/containers/systemd/rfmpd.container`):
+
+```ini
+[Unit]
+Description=RFMP Daemon with Direwolf
+After=network-online.target
+
+[Container]
+Image=ghcr.io/dougsko/rfmpd:latest
+ContainerName=rfmpd
+Network=host
+PodmanArgs=--security-opt label=disable --device /dev/snd
+Volume=/etc/rfmpd/config.yaml:/etc/rfmpd/config.yaml:Z
+Volume=~/direwolf.conf:/root/direwolf.conf:ro,z
+Volume=rfmpd-data:/var/lib/rfmpd:Z
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+Key quadlet options:
+
+- `Network=host` — lets rfmpd's Direwolf reach wfview's rigctld on port 4533
+- `--device /dev/snd` — passes ALSA devices to the container
+- `--security-opt label=disable` — needed because Quadlet bind mounts relabel with SELinux
+- Volume `:z` on config — relabels bind-mounted files for SELinux
+
+Direwolf config is discovered from `~/direwolf.conf`, `~/.config/direwolf.conf`,
+`~/config/direwolf.conf`, or `~/config/direwolf/direwolf.conf`. The rfmpd web UI
+(Settings → Direwolf tab) lets you start, stop, restart, edit config, and stream
+Direwolf logs (SSE) without touching the terminal.
 
 ## Uninstalling
 
@@ -137,7 +153,9 @@ sudo apk del rfmpd
 | Digirig Lite | VHF | 1200 | CM108 GPIO | `0d8c:0012` (hidraw) |
 | QMX | HF | 300 | Hamlib CAT | `0483:a34c` |
 
-The packages install udev rules that auto-detect these devices and start Direwolf with the correct configuration.
+For container deployment, pass `--device /dev/snd` to the quadlet so ALSA
+devices are available inside the container. On SELinux systems, also add
+`--security-opt label=disable` to prevent `user_home_t` denials on bind mounts.
 
 ## Configuration
 
@@ -165,6 +183,19 @@ api:
   cors_origins:
     - "http://localhost:8080"
 ```
+
+Direwolf configuration is discovered from these standard locations:
+- `~/direwolf.conf`
+- `~/.config/direwolf.conf`
+- `~/config/direwolf.conf`
+- `~/config/direwolf/direwolf.conf`
+
+The web UI includes a Direwolf management panel (Settings → Direwolf tab) that lets you:
+- View Direwolf status (running/stopped)
+- Start/stop/restart Direwolf
+- Edit the Direwolf config file
+- View live Direwolf logs via Server-Sent Events (SSE)
+- Save config changes (which updates the local file)
 
 ## API
 
@@ -197,6 +228,21 @@ curl http://localhost:8080/status
 ```
 
 See [openapi.yaml](openapi.yaml) for the full API specification.
+
+### Direwolf Management Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/direwolf/status` | GET | Returns `{running: bool}` |
+| `/direwolf/config` | GET | Returns `{path, content}` |
+| `/direwolf/config` | PUT | Body `{content}` — validates then writes |
+| `/direwolf/start` | POST | Start Direwolf process |
+| `/direwolf/stop` | POST | Stop Direwolf process |
+| `/direwolf/restart` | POST | Restart Direwolf process |
+| `/direwolf/logs` | GET | SSE log stream (`text/event-stream`) |
+
+Direwolf logs stream via Server-Sent Events at `/direwolf/logs`. The web UI connects
+to this endpoint automatically when you open the Direwolf settings tab.
 
 ## Protocol
 
