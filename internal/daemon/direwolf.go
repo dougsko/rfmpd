@@ -81,6 +81,29 @@ func ValidateConfig(configPath string) error {
 	return scanner.Err()
 }
 
+// ValidateConfigContent validates Direwolf config content as a string.
+// Unlike ValidateConfig which reads from a file, this validates the raw content.
+func ValidateConfigContent(content string) error {
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimSpace(scanner.Text())
+
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		for _, r := range line {
+			if r < 32 && r != '\t' {
+				return fmt.Errorf("invalid character at line %d", lineNum)
+			}
+		}
+	}
+
+	return scanner.Err()
+}
+
 // StartDirewolf starts Direwolf with the given config file.
 // Uses Go's exec.Command for process management with stdout/stderr to log file.
 func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) {
@@ -264,3 +287,4 @@ func (m *DirewolfManager) tailLogFile(f *os.File) {
 		m.logChannel <- fmt.Sprintf("ERROR: scanner error: %v", err)
 	}
 }
+

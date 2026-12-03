@@ -743,6 +743,11 @@ func (d *Daemon) DirewolfLogChannel() <-chan string {
 	return d.DirewolfManager.LogChannel()
 }
 
+// DirewolfValidateConfigContent validates the given config content string.
+func (d *Daemon) DirewolfValidateConfigContent(content string) error {
+	return ValidateConfigContent(content)
+}
+
 // DirewolfValidateConfig validates the given config file path.
 func (d *Daemon) DirewolfValidateConfig(configPath string) error {
 	return ValidateConfig(configPath)

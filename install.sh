@@ -2,11 +2,7 @@
 # rfmpd Installation Script (Separated Architecture)
 # Usage: curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #    or: wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
-
-# rfmpd Installation Script (Separated Architecture)
-# Usage: curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
-#    or: wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
-
+#
 # Installs rfmpd binary directly and manages Direwolf as a separate host process.
 # No containers, no packages - just a single binary.
 
@@ -19,7 +15,7 @@ log_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 log_warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error()   { echo -e "${RED}[ERROR]${NC} $*"; }
 
-# Prompt that works when stdin is a pipe (curl|bash): read from /dev/tty if available, otherwise use echo.
+# Prompt that works when stdin is a pipe (curl|bash): read from /dev/tty if available, otherwise use default.
 ask() {
   local prompt="$1" var="$2" default="${3:-}" reply=""
   if [[ -t 0 && -t 1 ]]; then
@@ -27,7 +23,6 @@ ask() {
   elif { true < /dev/tty; } 2>/dev/null; then
     read -r -p "$prompt" reply </dev/tty
   else
-    # Non-interactive: use default
     reply="$default"
   fi
   [[ -z "$reply" && -n "$default" ]] && reply="$default"
@@ -109,6 +104,51 @@ AUDIO_CARD=""
 AUDIO_DEVICE=""
 PKG_MGR=""
 
+# ---------- download from GitHub Releases ----------
+download_github_release() {
+  local repo="dougsko/rfmpd"
+  local latest_tag
+  latest_tag=$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null \
+    | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])" 2>/dev/null || true)
+  if [[ -z "$latest_tag" ]]; then
+    log_error "Could not determine latest release tag from GitHub."
+    return 1
+  fi
+  log_info "Latest release: $latest_tag"
+
+  local arch platform
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64|amd64)  platform="amd64" ;;
+    aarch64|arm64) platform="arm64" ;;
+    armv7l|armv6l) platform="armv7" ;;
+    *) log_error "Unsupported architecture: $arch"; return 1 ;;
+  esac
+
+  local url="https://github.com/${repo}/releases/download/${latest_tag}/rfmpd-${latest_tag}-linux-${platform}.tar.gz"
+  log_info "Downloading rfmpd from $url"
+  local tmp; tmp="$(mktemp -d)"
+  if ! curl -fsSL "$url" -o "$tmp/rfmpd.tar.gz"; then
+    log_error "Failed to download $url"
+    rm -rf "$tmp"; return 1
+  fi
+  tar -xzf "$tmp/rfmpd.tar.gz" -C "$tmp"
+  local ok=1
+  if [[ -f "$tmp/rfmpd" ]]; then
+    install -m 0755 "$tmp/rfmpd" "$BIN_DIR/rfmpd"
+    log_success "Installed rfmpd to $BIN_DIR/rfmpd"
+  else
+    log_error "rfmpd binary not found in release archive"
+    ok=0
+  fi
+  if [[ -f "$tmp/rfmp-display" ]]; then
+    install -m 0755 "$tmp/rfmp-display" "$BIN_DIR/rfmp-display"
+    log_success "Installed rfmp-display to $BIN_DIR/rfmp-display"
+  fi
+  rm -rf "$tmp"
+  [[ $ok -eq 1 ]]
+}
+
 # ---------- steps ----------
 require_go() {
   if ! command -v go >/dev/null 2>&1; then
@@ -138,8 +178,8 @@ detect_audio() {
   if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= n )); then
     local line card dev
     line=$(echo "$out" | grep -E '^card [0-9]+:' | sed -n "${choice}p")
-    card=$(echo "$line" | sed -n 's/.*card \\([0-9]\\+\\):.*/\\1/p')
-    dev=$(echo "$line" | sed -n 's/.*device \\([0-9]\\+\\):.*/\\1/p')
+    card=$(echo "$line" | sed -n 's/.*card \([0-9]\+\):.*/\1/p')
+    dev=$(echo "$line" | sed -n 's/.*device \([0-9]\+\):.*/\1/p')
     if [[ -n "$card" && -n "$dev" ]]; then
       AUDIO_CARD="$card"; AUDIO_DEVICE="$dev"
       log_success "Selected audio: card $AUDIO_CARD, device $AUDIO_DEVICE"
@@ -212,34 +252,27 @@ create_dirs() {
 }
 
 install_rfmpd_binary() {
-  local binary_path="$BIN_DIR/rfmpd"
-  local display_binary_path="$BIN_DIR/rfmp-display"
-  
-  # Priority: 1) local binary in script dir, 2) build from source, 3) download
-  local script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo ".")"
-  
+  local script_dir
+  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo ".")"
+
   if [[ -f "$script_dir/rfmpd" && -x "$script_dir/rfmpd" ]]; then
     log_info "Using local rfmpd binary from $script_dir/rfmpd"
-    cp "$script_dir/rfmpd" "$binary_path"
-    [[ -f "$script_dir/rfmp-display" ]] && cp "$script_dir/rfmp-display" "$display_binary_path"
+    install -m 0755 "$script_dir/rfmpd" "$BIN_DIR/rfmpd"
+    [[ -f "$script_dir/rfmp-display" ]] && install -m 0755 "$script_dir/rfmp-display" "$BIN_DIR/rfmp-display"
   elif [[ -f "go.mod" && -f "main.go" ]]; then
     log_info "Building rfmpd from source..."
     require_go || { log_error "Go required to build from source."; return 1; }
-    go build -ldflags="-s -w" -o "$binary_path" . || { log_error "Build failed."; return 1; }
-    go build -ldflags="-s -w" -o "$display_binary_path" ./cmd/rfmp-display || { log_error "Display build failed."; return 1; }
+    go build -ldflags="-s -w" -o "$BIN_DIR/rfmpd" . || { log_error "Build failed."; return 1; }
+    go build -ldflags="-s -w" -o "$BIN_DIR/rfmp-display" ./cmd/rfmp-display || { log_error "Display build failed."; return 1; }
   else
-    log_info "Downloading prebuilt rfmpd binary..."
-    # This would download from GitHub releases - not implemented yet
-    log_error "Prebuilt binary download not implemented. Please build from source."
-    return 1
+    log_info "No local binary or source found; downloading latest release..."
+    download_github_release || { log_error "Could not install rfmpd."; return 1; }
   fi
-  
-  chmod +x "$binary_path" "$display_binary_path"
+
   if [[ "$IS_ROOT" == "true" ]]; then
-    chown "$RFMPD_USER:$RFMPD_USER" "$binary_path" "$display_binary_path" 2>/dev/null || true
+    chown "$RFMPD_USER:$RFMPD_USER" "$BIN_DIR/rfmpd" "$BIN_DIR/rfmp-display" 2>/dev/null || true
   fi
-  log_success "Installed rfmpd to $binary_path"
-  log_success "Installed rfmp-display to $display_binary_path"
+  log_success "Installed rfmpd to $BIN_DIR/rfmpd"
 }
 
 write_rfmpd_config() {
@@ -342,6 +375,9 @@ EOF
 }
 
 install_systemd_service() {
+  ask "Install a systemd service to run rfmpd automatically? (y/N): " yn "N"
+  [[ "$yn" != "y" && "$yn" != "Y" ]] && { log_info "Skipping systemd service."; return 0; }
+
   if [[ "$IS_ROOT" == "true" ]]; then
     # System service
     local svc="/etc/systemd/system/rfmpd.service"
@@ -450,8 +486,8 @@ main() {
   find_or_create_direwolf_config
   echo
 
-  # 6. Install systemd service
-  log_info "Step 6/6: Installing systemd service..."
+  # 6. Install systemd service (optional)
+  log_info "Step 6/6: Systemd service (optional)..."
   install_systemd_service
   echo
 
@@ -467,6 +503,7 @@ main() {
     echo "       systemctl start rfmpd"
   else
     echo "       systemctl --user start rfmpd"
+    echo "       # or run manually: $BIN_DIR/rfmpd -c $CONFIG_DIR/config.yaml"
   fi
   echo "  4. Open http://localhost:8080 and use Settings -> Direwolf to"
   echo "     start/stop/restart Direwolf, edit its config, and watch logs (SSE)."

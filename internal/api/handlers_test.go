@@ -108,6 +108,10 @@ func (m *mockDaemon) DirewolfValidateConfig(configPath string) error {
 	return nil
 }
 
+func (m *mockDaemon) DirewolfValidateConfigContent(content string) error {
+	return nil
+}
+
 func (m *mockDaemon) DirewolfWriteConfig(configPath string, content string) error {
 	return nil
 }

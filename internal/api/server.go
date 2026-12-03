@@ -44,6 +44,7 @@ type DaemonInterface interface {
 	DirewolfRestart(configPath string) error
 	DirewolfLogChannel() <-chan string
 	DirewolfValidateConfig(configPath string) error
+	DirewolfValidateConfigContent(content string) error
 	DirewolfWriteConfig(configPath string, content string) error
 }
 

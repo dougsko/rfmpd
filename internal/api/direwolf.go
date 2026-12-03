@@ -42,7 +42,7 @@ func (s *Server) handleDirewolfConfig(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Validate the new config
-		if err := s.daemon.DirewolfValidateConfig(req.Content); err != nil {
+		if err := s.daemon.DirewolfValidateConfigContent(req.Content); err != nil {
 			writeJSON(w, 422, map[string]string{"detail": "validation failed: " + err.Error()})
 			return
 		}
