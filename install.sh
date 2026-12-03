@@ -225,9 +225,68 @@ prompt_direwolf_install() {
   return 1
 }
 
+# ---------- device groups ----------
+# Adds the invoking (or target) user to the groups needed to access serial
+# ports (dialout/tty) and audio devices (audio), so Direwolf can open
+# /dev/ttyACM0 for PTT and ALSA capture cards without "Permission denied".
+# Prints a warning if group membership changed and the user must re-login.
+ensure_device_groups() {
+  local target_user="${1:-$USER}"
+  local groups=()
+
+  # Serial ports for PTT/Hamlib/wfview (ttyACM, ttyUSB, ...)
+  if ls /dev/ttyACM* /dev/ttyUSB* >/dev/null 2>&1; then
+    groups+=(dialout tty)
+  fi
+  # Audio capture for the modem (arecord)
+  if command -v arecord >/dev/null 2>&1; then
+    groups+=(audio)
+  fi
+
+  [[ ${#groups[@]} -eq 0 ]] && return 0
+
+  local missing=()
+  local g
+  for g in "${groups[@]}"; do
+    getent group "$g" >/dev/null 2>&1 || continue
+    if id -nG "$target_user" 2>/dev/null | tr ' ' '\n' | grep -qx "$g"; then
+      :
+    else
+      missing+=("$g")
+    fi
+  done
+
+  [[ ${#missing[@]} -eq 0 ]] && { log_info "User '$target_user' is already in all required device groups."; return 0; }
+
+  log_info "User '$target_user' needs to be added to: ${missing[*]}"
+  if [[ "$IS_ROOT" == "true" ]]; then
+    for g in "${missing[@]}"; do
+      usermod -a -G "$g" "$target_user" 2>/dev/null || true
+    done
+    log_success "Added '$target_user' to groups: ${missing[*]}"
+    log_warn "Log out and back in (or run 'newgrp ${missing[0]}') for group changes to take effect."
+  elif command -v sudo >/dev/null 2>&1; then
+    ask "Add '$target_user' to ${missing[*]} via sudo? (Y/n): " yn "Y"
+    if [[ "$yn" =~ ^[Yy]$ ]]; then
+      for g in "${missing[@]}"; do
+        sudo usermod -a -G "$g" "$target_user" 2>/dev/null || true
+      done
+      log_success "Added '$target_user' to groups: ${missing[*]}"
+      log_warn "Log out and back in (or run 'newgrp ${missing[0]}') for group changes to take effect."
+    else
+      log_warn "Skipped. Direwolf may fail to open serial/audio devices (Permission denied)."
+    fi
+  else
+    log_warn "Cannot modify groups without sudo. Ask your admin to run:"
+    log_warn "  sudo usermod -a -G ${missing[*]} $target_user"
+    log_warn "Then log out and back in for the change to take effect."
+  fi
+}
+
 ensure_user() {
   if [[ "$IS_ROOT" != "true" ]]; then
     log_info "Running as non-root user '$USER'. rfmpd will run as this user."
+    ensure_device_groups "$USER"
     return
   fi
   if id "$RFMPD_USER" >/dev/null 2>&1; then
@@ -238,9 +297,10 @@ ensure_user() {
       || useradd --system --home-dir "$DATA_DIR" "$RFMPD_USER"
     log_success "Created user '$RFMPD_USER'."
   fi
-  for g in audio dialout plugdev; do
+  for g in audio dialout tty plugdev; do
     getent group "$g" >/dev/null 2>&1 && usermod -a -G "$g" "$RFMPD_USER" 2>/dev/null || true
   done
+  log_info "Ensured user '$RFMPD_USER' is in audio, dialout, tty, plugdev groups."
 }
 
 create_dirs() {
