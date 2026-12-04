@@ -772,7 +772,15 @@ func (d *Daemon) UpdateToLatestRelease() error {
 		return fmt.Errorf("failed to get executable path: %w", err)
 	}
 
-	rfmpdSrc := filepath.Join(extractDir, "rfmpd")
+	// Determine the binary name based on current architecture
+	binName := "rfmpd"
+	if runtime.GOARCH == "arm" {
+		binName = "rfmpd-armv7"
+	} else if runtime.GOARCH == "arm64" {
+		binName = "rfmpd-arm64"
+	}
+
+	rfmpdSrc := filepath.Join(extractDir, binName)
 	rfmpdDisplaySrc := filepath.Join(extractDir, "rfmp-display")
 
 	// Copy rfmpd binary using temp file + rename to avoid "text file busy"
