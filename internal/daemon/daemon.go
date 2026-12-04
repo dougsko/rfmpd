@@ -10,7 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-		"strings"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/api"
@@ -693,10 +694,15 @@ func (d *Daemon) GetLatestRelease() *api.ReleaseInfo {
 	}
 
 	// Find the matching asset for current architecture
+	arch := runtime.GOARCH
+	// Normalize arm variants
+	if arch == "arm" {
+		arch = "armv7"
+	}
+	
 	downloadURL := ""
 	for _, asset := range release.Assets {
-		// Check for amd64, arm64, or armv7
-		if strings.Contains(asset.BrowserDownloadURL, "amd64") || 		   strings.Contains(asset.BrowserDownloadURL, "arm64") || 		   strings.Contains(asset.BrowserDownloadURL, "armv7l") {
+		if strings.Contains(asset.BrowserDownloadURL, arch) {
 			downloadURL = asset.BrowserDownloadURL
 			break
 		}
@@ -769,23 +775,31 @@ func (d *Daemon) UpdateToLatestRelease() error {
 	rfmpdSrc := filepath.Join(extractDir, "rfmpd")
 	rfmpdDisplaySrc := filepath.Join(extractDir, "rfmp-display")
 
-	// Copy rfmpd binary (replace running binary's file)
+	// Copy rfmpd binary using temp file + rename to avoid "text file busy"
 	rfmpdData, err := os.ReadFile(rfmpdSrc)
 	if err != nil {
 		return fmt.Errorf("failed to read new rfmpd binary: %w", err)
 	}
-	if err := os.WriteFile(currentExe, rfmpdData, 0755); err != nil {
-		return fmt.Errorf("failed to install rfmpd binary: %w", err)
+	tmpExe := currentExe + ".tmp"
+	if err := os.WriteFile(tmpExe, rfmpdData, 0755); err != nil {
+		return fmt.Errorf("failed to write temp rfmpd binary: %w", err)
+	}
+	if err := os.Rename(tmpExe, currentExe); err != nil {
+		return fmt.Errorf("failed to rename rfmpd binary: %w", err)
 	}
 
-	// Copy rfmp-display binary
+	// Copy rfmp-display binary using temp file + rename
 	rfmpdDisplayData, err := os.ReadFile(rfmpdDisplaySrc)
 	if err != nil {
 		return fmt.Errorf("failed to read new rfmp-display binary: %w", err)
 	}
 	displayPath := filepath.Join(filepath.Dir(currentExe), "rfmp-display")
-	if err := os.WriteFile(displayPath, rfmpdDisplayData, 0755); err != nil {
-		return fmt.Errorf("failed to install rfmp-display binary: %w", err)
+	tmpDisplay := displayPath + ".tmp"
+	if err := os.WriteFile(tmpDisplay, rfmpdDisplayData, 0755); err != nil {
+		return fmt.Errorf("failed to write temp rfmp-display binary: %w", err)
+	}
+	if err := os.Rename(tmpDisplay, displayPath); err != nil {
+		return fmt.Errorf("failed to rename rfmp-display binary: %w", err)
 	}
 
 	// Cleanup temp dir
