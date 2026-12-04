@@ -1610,6 +1610,8 @@ function connectDirewolfLogs() {
         if (!gotFirstMessage) {
             logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--danger-color)">Unable to connect to log stream. Start Direwolf to see logs.</div>';
         }
+        // Reset so reconnection attempts show proper feedback
+        gotFirstMessage = false;
         // EventSource reconnects automatically; keep source reference so we don't re-open
     };
 }
