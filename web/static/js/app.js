@@ -753,7 +753,8 @@ async function loadVersion() {
     try {
         const data = await apiCall('/version', { silent: true });
         if (data && data.version) {
-            app.elements.settingsVersion.textContent = `v${data.version}`;
+            // API returns "v0.5.6" already, don't add another "v"
+            app.elements.settingsVersion.textContent = data.version;
         }
     } catch (error) {
         console.error('Failed to load version:', error);
