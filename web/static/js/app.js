@@ -1748,6 +1748,7 @@ async function checkForUpdate() {
             showToast(`You're on the latest version (${data.latest_version})`);
             btn.disabled = false;
             btn.textContent = 'Check for Updates';
+            btn.classList.remove('btn-update-available');
         }
     } catch (e) {
         showToast('Failed to check for updates: ' + e.message);
@@ -1761,6 +1762,7 @@ async function installUpdate() {
     if (!btn) return;
     
     btn.textContent = 'Installing...';
+    btn.disabled = true;
     
     try {
         const resp = await fetch(`${app.config.apiUrl}/update/install`, { method: 'POST' });
@@ -1770,9 +1772,17 @@ async function installUpdate() {
         }
         const data = await resp.json();
         
-        showToast(data.message || 'Update installed. Please restart the service.');
-        btn.disabled = false;
-        btn.textContent = 'Check for Updates';
+        // Show prominent success toast with clear instructions
+        showToast('Update installed! Service is restarting. Page will refresh in 3 seconds...', 3000);
+        
+        // Change button to show success state
+        btn.textContent = 'Updated';
+        btn.classList.add('btn-success');
+        
+        // Auto-refresh page after 3 seconds so user sees new version
+        setTimeout(() => {
+            window.location.reload();
+        }, 3000);
     } catch (e) {
         showToast('Failed to install update: ' + e.message);
         btn.disabled = false;
