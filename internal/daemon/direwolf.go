@@ -158,7 +158,8 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 
 	// Close our copy of the write end. The child still holds its inherited
 	// copy, so when the child exits the reader will see EOF.
-	pw.Close()
+	// NOTE: Do NOT close pw here - the child needs it open. Close it in waitForProcess.
+	// pw.Close()  // REMOVED - this causes SIGPIPE in child
 
 	m.cmd = cmd
 	m.process = cmd.Process
@@ -207,6 +208,12 @@ func (m *DirewolfManager) waitForProcess() {
 	if m.logFile != nil {
 		m.logFile.Close()
 		m.logFile = nil
+	}
+
+	// Close pipe write end when process exits naturally
+	if m.logPipe != nil {
+		m.logPipe.Close()
+		m.logPipe = nil
 	}
 
 	m.mu.Lock()

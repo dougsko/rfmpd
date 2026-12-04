@@ -1274,3 +1274,11 @@ body {
     font-size: 0.8em;
     vertical-align: middle;
 }
+
+/* Version display in settings modal */
+.settings-version {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    opacity: 0.7;
+    padding: var(--spacing-xs);
+}

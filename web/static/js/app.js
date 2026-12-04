@@ -116,10 +116,9 @@ function initializeElements() {
         settingsModal: document.getElementById('settingsModal'),
         closeSettingsBtn: document.getElementById('closeSettingsBtn'),
         settingsBody: document.getElementById('settingsBody'),
+        settingsVersion: document.getElementById('settingsVersion'),
         settingsSaveBtn: document.getElementById('settingsSaveBtn'),
-
-        // Updates
-        checkUpdatesBtn: document.getElementById('checkUpdatesBtn')
+        settingsUpdateBtn: document.getElementById('settingsUpdateBtn')
     };
 
 }
@@ -353,8 +352,8 @@ function setupEventListeners() {
     if (app.elements.settingsSaveBtn) {
         app.elements.settingsSaveBtn.addEventListener('click', saveSettings);
     }
-    if (app.elements.checkUpdatesBtn) {
-        app.elements.checkUpdatesBtn.addEventListener('click', checkForUpdate);
+    if (app.elements.settingsUpdateBtn) {
+        app.elements.settingsUpdateBtn.addEventListener('click', checkForUpdate);
     }
     
 
@@ -754,7 +753,7 @@ async function loadVersion() {
     try {
         const data = await apiCall('/version', { silent: true });
         if (data && data.version) {
-            app.elements.appVersion.textContent = `v${data.version}`;
+            app.elements.settingsVersion.textContent = `v${data.version}`;
         }
     } catch (error) {
         console.error('Failed to load version:', error);
@@ -1390,7 +1389,7 @@ function checkForUpdateSilent() {
         .then(data => {
             if (data.available === "true") {
                 // Highlight the check for updates button in the sidebar
-                app.elements.checkUpdatesBtn.classList.add('btn-update-available');
+                app.elements.settingsUpdateBtn.classList.add('btn-update-available');
             }
         })
         .catch(() => {});
@@ -1695,7 +1694,7 @@ async function saveSettings() {
 }
 
 async function checkForUpdate() {
-    const btn = app.elements.checkUpdatesBtn;
+    const btn = app.elements.settingsUpdateBtn;
     if (!btn) return;
     
     btn.disabled = true;
@@ -1729,7 +1728,7 @@ async function checkForUpdate() {
 }
 
 async function installUpdate() {
-    const btn = app.elements.checkUpdatesBtn;
+    const btn = app.elements.settingsUpdateBtn;
     if (!btn) return;
     
     btn.textContent = 'Installing...';
