@@ -1616,7 +1616,9 @@ function connectDirewolfLogs() {
 
 async function dwStart() {
     try {
-        await apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({}) });
+        const pathEl = document.getElementById('dw-config-path');
+        const configPath = pathEl ? pathEl.textContent.trim() : '';
+        await apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({ config_path: configPath }) });
         showToast('Direwolf started');
         setTimeout(loadDirewolfPanel, 1000);
     } catch (e) {
@@ -1636,7 +1638,9 @@ async function dwStop() {
 
 async function dwRestart() {
     try {
-        await apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({}) });
+        const pathEl = document.getElementById('dw-config-path');
+        const configPath = pathEl ? pathEl.textContent.trim() : '';
+        await apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({ config_path: configPath }) });
         showToast('Direwolf restarted');
         setTimeout(loadDirewolfPanel, 1500);
     } catch (e) {
