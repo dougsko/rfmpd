@@ -60,9 +60,6 @@
             <div class="header-content">
                 <button class="menu-btn" id="menuBtn"><svg class="icon"><use href="#icon-menu"/></svg></button>
                 <h1 class="app-title"><img src="/static/images/favicon.svg" class="app-logo" alt="">RFMP</h1>
-                <button class="theme-btn" id="themeBtn" title="Toggle theme">
-                    <svg class="icon" id="themeIcon"><use href="#icon-moon"/></svg>
-                </button>
             </div>
         </header>
 
@@ -131,10 +128,6 @@
                     <svg class="icon"><use href="#icon-settings"/></svg>
                     <span>Settings</span>
                 </button>
-                <button class="theme-btn sidebar-theme-btn" id="sidebarThemeBtn" title="Toggle theme">
-                    <svg class="icon" id="sidebarThemeIcon"><use href="#icon-moon"/></svg>
-                    <span>Toggle Theme</span>
-                </button>
             </div>
         </nav>
 
@@ -195,6 +188,16 @@
             </div>
             <div class="modal-body" id="settingsBody">
                 <div class="settings-loading">Loading configuration...</div>
+            </div>
+            <div class="modal-body settings-appearance">
+                <div class="settings-section">
+                    <h3 class="settings-section-title">Appearance</h3>
+                    <button class="theme-toggle-btn" id="settingsThemeBtn" title="Toggle theme">
+                        <span class="theme-toggle-label">Theme</span>
+                        <span class="theme-toggle-value" id="settingsThemeValue">Light</span>
+                        <svg class="icon theme-toggle-icon" id="settingsThemeIcon"><use href="#icon-moon"/></svg>
+                    </button>
+                </div>
             </div>
             <div class="modal-body">
                 <div id="settingsVersion" class="settings-version"></div>

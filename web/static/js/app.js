@@ -74,6 +74,11 @@ function initializeElements() {
         themeBtn: document.getElementById('themeBtn'),
         themeIcon: document.getElementById('themeIcon'),
 
+        // Settings modal
+        settingsThemeBtn: document.getElementById('settingsThemeBtn'),
+        settingsThemeIcon: document.getElementById('settingsThemeIcon'),
+        settingsThemeValue: document.getElementById('settingsThemeValue'),
+
         // Sidebar
         sidebar: document.getElementById('sidebar'),
         sidebarThemeBtn: document.getElementById('sidebarThemeBtn'),
@@ -300,10 +305,15 @@ function setupEventListeners() {
     app.elements.closeSidebar.addEventListener('click', toggleSidebar);
     app.elements.sidebarOverlay.addEventListener('click', toggleSidebar);
 
-    // Theme toggle (both mobile header and sidebar buttons)
-    app.elements.themeBtn.addEventListener('click', toggleTheme);
+    // Theme toggle (settings modal only - removed from header/sidebar)
+    if (app.elements.themeBtn) {
+        app.elements.themeBtn.addEventListener('click', toggleTheme);
+    }
     if (app.elements.sidebarThemeBtn) {
         app.elements.sidebarThemeBtn.addEventListener('click', toggleTheme);
+    }
+    if (app.elements.settingsThemeBtn) {
+        app.elements.settingsThemeBtn.addEventListener('click', toggleTheme);
     }
 
     // Channel switching
@@ -1258,11 +1268,20 @@ function toggleTheme() {
 
 function updateThemeIcon(theme) {
     const href = theme === 'dark' ? '#icon-sun' : '#icon-moon';
-    const useEl = app.elements.themeIcon.querySelector('use');
-    if (useEl) useEl.setAttribute('href', href);
+    if (app.elements.themeIcon) {
+        const useEl = app.elements.themeIcon.querySelector('use');
+        if (useEl) useEl.setAttribute('href', href);
+    }
     if (app.elements.sidebarThemeIcon) {
         const sidebarUse = app.elements.sidebarThemeIcon.querySelector('use');
         if (sidebarUse) sidebarUse.setAttribute('href', href);
+    }
+    if (app.elements.settingsThemeIcon) {
+        const settingsUse = app.elements.settingsThemeIcon.querySelector('use');
+        if (settingsUse) settingsUse.setAttribute('href', href);
+    }
+    if (app.elements.settingsThemeValue) {
+        app.elements.settingsThemeValue.textContent = theme.charAt(0).toUpperCase() + theme.slice(1);
     }
 }
 
@@ -1378,6 +1397,9 @@ async function openSettings() {
         app.elements.settingsSaveBtn.disabled = false;
         // Check for updates silently
         checkForUpdateSilent();
+        // Update theme display in settings
+        const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+        updateThemeIcon(currentTheme);
     } catch (e) {
         app.elements.settingsBody.innerHTML = '<div class="settings-error">Failed to load configuration</div>';
     }
