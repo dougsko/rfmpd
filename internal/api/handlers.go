@@ -3,14 +3,16 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
 	"github.com/dougsko/rfmpd/internal/config"
 	"github.com/dougsko/rfmpd/internal/encoding"
 	"github.com/gorilla/websocket"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -523,8 +525,16 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	
+	// Normalize version strings for comparison (strip 'v' prefix if present)
+	normalizeVersion := func(v string) string {
+		if len(v) > 0 && v[0] == 'v' {
+			return v[1:]
+		}
+		return v
+	}
+	
 	// Compare version strings (assuming semantic versioning)
-	if latest.Version == current {
+	if normalizeVersion(latest.Version) == normalizeVersion(current) {
 		writeJSON(w, 200, map[string]string{
 			"available": "false",
 			"latest_version": latest.Version,
@@ -546,8 +556,23 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	
-	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Please restart the service to apply updates"})
+
+	// Schedule a restart in a goroutine so the HTTP response can be sent first
+	go func() {
+		// Give the client time to receive the response
+		time.Sleep(500 * time.Millisecond)
+
+		// Try to restart via systemctl (works for both system and user services)
+		cmd := exec.Command("systemctl", "restart", "rfmpd")
+		if err := cmd.Run(); err != nil {
+			// systemctl failed (e.g., not running under systemd), exit the
+			// process so any supervisor (e.g. systemd Restart=always) can
+			// restart it with the newly installed binary
+			os.Exit(0)
+		}
+	}()
+
+	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Update installed. Service will restart."})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
