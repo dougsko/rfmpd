@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -565,9 +566,12 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		// Try to restart via systemctl (works for both system and user services)
 		cmd := exec.Command("systemctl", "restart", "rfmpd")
 		if err := cmd.Run(); err != nil {
-			// systemctl failed (e.g., not running under systemd), exit the
-			// process so any supervisor (e.g. systemd Restart=always) can
-			// restart it with the newly installed binary
+			// systemctl failed (e.g., not running under systemd).
+			// Attempt self-restart by re-executing the current binary with the new code.
+			// The binary was already replaced on disk by UpdateToLatestRelease().
+			exe, _ := os.Executable()
+			syscall.Exec(exe, os.Args, os.Environ())
+			// If syscall.Exec fails (shouldn't), fall back to os.Exit
 			os.Exit(0)
 		}
 	}()
