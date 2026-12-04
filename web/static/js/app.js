@@ -117,7 +117,9 @@ function initializeElements() {
         closeSettingsBtn: document.getElementById('closeSettingsBtn'),
         settingsBody: document.getElementById('settingsBody'),
         settingsSaveBtn: document.getElementById('settingsSaveBtn'),
-        settingsUpdateBtn: document.getElementById('settingsUpdateBtn')
+
+        // Updates
+        checkUpdatesBtn: document.getElementById('checkUpdatesBtn')
     };
 
 }
@@ -351,8 +353,8 @@ function setupEventListeners() {
     if (app.elements.settingsSaveBtn) {
         app.elements.settingsSaveBtn.addEventListener('click', saveSettings);
     }
-    if (app.elements.settingsUpdateBtn) {
-        app.elements.settingsUpdateBtn.addEventListener('click', checkForUpdate);
+    if (app.elements.checkUpdatesBtn) {
+        app.elements.checkUpdatesBtn.addEventListener('click', checkForUpdate);
     }
     
 
@@ -1387,8 +1389,8 @@ function checkForUpdateSilent() {
         .then(resp => resp.json())
         .then(data => {
             if (data.available === "true") {
-                // Update button will show a badge or highlight
-                app.elements.settingsUpdateBtn.classList.add('btn-update-available');
+                // Highlight the check for updates button in the sidebar
+                app.elements.checkUpdatesBtn.classList.add('btn-update-available');
             }
         })
         .catch(() => {});
@@ -1693,7 +1695,7 @@ async function saveSettings() {
 }
 
 async function checkForUpdate() {
-    const btn = app.elements.settingsUpdateBtn;
+    const btn = app.elements.checkUpdatesBtn;
     if (!btn) return;
     
     btn.disabled = true;
@@ -1711,22 +1713,23 @@ async function checkForUpdate() {
                 await installUpdate();
             } else {
                 btn.disabled = false;
-                btn.textContent = 'Update';
+                btn.textContent = 'Check for Updates';
+                btn.classList.add('btn-update-available');
             }
         } else {
             showToast(`You're on the latest version (${data.latest_version})`);
             btn.disabled = false;
-            btn.textContent = 'Update';
+            btn.textContent = 'Check for Updates';
         }
     } catch (e) {
         showToast('Failed to check for updates: ' + e.message);
         btn.disabled = false;
-        btn.textContent = 'Update';
+        btn.textContent = 'Check for Updates';
     }
 }
 
 async function installUpdate() {
-    const btn = app.elements.settingsUpdateBtn;
+    const btn = app.elements.checkUpdatesBtn;
     if (!btn) return;
     
     btn.textContent = 'Installing...';
@@ -1741,11 +1744,11 @@ async function installUpdate() {
         
         showToast(data.message || 'Update installed. Please restart the service.');
         btn.disabled = false;
-        btn.textContent = 'Update';
+        btn.textContent = 'Check for Updates';
     } catch (e) {
         showToast('Failed to install update: ' + e.message);
         btn.disabled = false;
-        btn.textContent = 'Update';
+        btn.textContent = 'Check for Updates';
     }
 }
 
