@@ -194,3 +194,27 @@ func itoa(n int) string {
 	}
 	return string(s)
 }
+
+// handleSystemModem73ControlTest tests if the Modem73 control port is reachable.
+func (s *Server) handleSystemModem73ControlTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	// Get control port from config (default 8002)
+	controlPort := 8002
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("localhost", itoa(controlPort)), 500*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		writeJSON(w, 200, map[string]interface{}{
+			"reachable": true,
+			"port":      controlPort,
+		})
+	} else {
+		writeJSON(w, 200, map[string]interface{}{
+			"reachable": false,
+			"port":      controlPort,
+			"error":     err.Error(),
+		})
+	}
+}

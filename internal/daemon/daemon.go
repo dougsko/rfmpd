@@ -74,6 +74,20 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			return nil, fmt.Errorf("failed to start Modem73: %w", err)
 		}
 
+		// Set control port and establish control connection if configured
+		mc, ok := client.(*network.Modem73Client)
+		if ok && cfg.Network.Modem73ControlPort > 0 {
+			mc.ControlPort = cfg.Network.Modem73ControlPort
+			go func() {
+				ctx := context.Background()
+				if err := mc.ControlConnect(ctx); err != nil {
+					logger.Warn("Could not connect to Modem73 control port", "port", cfg.Network.Modem73ControlPort, "err", err)
+				} else {
+					go mc.ControlRun(ctx)
+				}
+			}()
+		}
+
 		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
 		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
 		enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)

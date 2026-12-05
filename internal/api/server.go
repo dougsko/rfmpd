@@ -173,6 +173,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/system/serial-ports", s.handleSystemSerialPorts)
 	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
 	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
+	s.mux.HandleFunc("/system/modem73-control-test", s.handleSystemModem73ControlTest)
 	// Direwolf management
 	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
 	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)

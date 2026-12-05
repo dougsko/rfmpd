@@ -16,16 +16,20 @@ import (
 // rfmpd (frame encoding/decoding, UI handling) stays unchanged.
 type Modem73Client struct {
 	Host         string
-	Port         int
+	Port         int          // KISS data port (default 8001)
+	ControlPort  int          // Control/status port (default 8002)
 	Callsign     string
 	SSID         int
-	conn         net.Conn
-	connected    bool
+	conn         net.Conn      // KISS data connection
+	controlConn  net.Conn     // Control connection
+	connected    bool           // KISS connection state
+	controlConnected bool         // Control connection state
 	mu           sync.Mutex
 	kiss         *KISSProtocol
 	logger       *slog.Logger
 
-	OnFrame func([]byte)
+	OnFrame      func([]byte)
+	OnControlResp func([]byte) // Callback for incoming control messages
 }
 
 // NewModem73Client creates a Modem73Client that will connect to the given
@@ -36,12 +40,13 @@ func NewModem73Client(host string, port int, callsign string, ssid int, logger *
 		port = 8001
 	}
 	return &Modem73Client{
-		Host:   host,
-		Port:   port,
-		Callsign: callsign,
-		SSID:   ssid,
-		kiss:   NewKISSProtocol(0),
-		logger: logger,
+		Host:        host,
+		Port:        port,
+		ControlPort: 8002,
+		Callsign:    callsign,
+		SSID:        ssid,
+		kiss:        NewKISSProtocol(0),
+		logger:      logger,
 	}
 }
 
@@ -51,6 +56,12 @@ func (m *Modem73Client) IsConnected() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.connected
+}
+
+func (m *Modem73Client) IsControlConnected() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.controlConnected
 }
 
 // Connect opens a TCP connection to the modem's host:port, resets the
@@ -78,6 +89,29 @@ func (m *Modem73Client) Connect(ctx context.Context) error {
 	m.kiss.Reset()
 
 	m.logger.Info("Connected to Modem73", "addr", addr)
+	return nil
+}
+
+func (m *Modem73Client) ControlConnect(ctx context.Context) error {
+	m.mu.Lock()
+	if m.controlConn != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("already connected to control port")
+	}
+
+	addr := fmt.Sprintf("%s:%d", m.Host, m.ControlPort)
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("dial control %s: %w", addr, err)
+	}
+
+	m.controlConn = conn
+	m.controlConnected = true
+	m.mu.Unlock()
+
+	m.logger.Info("Connected to Modem73 control", "addr", addr)
 	return nil
 }
 
@@ -126,6 +160,42 @@ func (m *Modem73Client) Run(ctx context.Context) {
 	}
 }
 
+func (m *Modem73Client) ControlRun(ctx context.Context) {
+	buf := make([]byte, 4096)
+	for {
+		select {
+		case <-ctx.Done():
+			m.CloseControl()
+			return
+		default:
+		}
+
+		m.mu.Lock()
+		conn := m.controlConn
+		connected := m.controlConnected
+		m.mu.Unlock()
+		if conn == nil || !connected {
+			return
+		}
+
+		conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+		n, err := conn.Read(buf)
+		if err != nil {
+			m.mu.Lock()
+			if m.controlConn == conn {
+				m.controlConnected = false
+				m.controlConn = nil
+			}
+			m.mu.Unlock()
+			m.logger.Warn("Modem73 control connection lost")
+			return
+		}
+
+		// For now, just echo back the data (real control protocol would parse this)
+		_, _ = conn.Write(buf[:n])
+	}
+}
+
 // Close closes the TCP connection and marks the client as disconnected.
 func (m *Modem73Client) Close() {
 	m.mu.Lock()
@@ -135,6 +205,16 @@ func (m *Modem73Client) Close() {
 		m.conn = nil
 	}
 	m.connected = false
+}
+
+func (m *Modem73Client) CloseControl() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.controlConn != nil {
+		m.controlConn.Close()
+		m.controlConn = nil
+	}
+	m.controlConnected = false
 }
 
 // SendFrame takes raw AX.25 payload bytes, encodes them as a KISS data
@@ -159,6 +239,27 @@ func (m *Modem73Client) SendFrame(info []byte) error {
 	return err
 }
 
+func (m *Modem73Client) ControlSendCommand(cmd []byte) error {
+	m.mu.Lock()
+	conn := m.controlConn
+	connected := m.controlConnected
+	m.mu.Unlock()
+	if conn == nil || !connected {
+		return fmt.Errorf("not connected to control port")
+	}
+
+	_, err := conn.Write(cmd)
+	if err != nil {
+		m.mu.Lock()
+		if m.controlConn == conn {
+			m.controlConnected = false
+			m.controlConn = nil
+		}
+		m.mu.Unlock()
+	}
+	return err
+}
+
 func (m *Modem73Client) fullCallsign() string {
 	if m.SSID == 0 {
 		return m.Callsign
@@ -172,6 +273,12 @@ func (m *Modem73Client) SetOnFrame(cb func([]byte)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.OnFrame = cb
+}
+
+func (m *Modem73Client) SetOnControlResponse(cb func([]byte)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.OnControlResp = cb
 }
 
 // Compile-time interface check

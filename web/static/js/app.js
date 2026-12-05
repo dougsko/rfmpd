@@ -1505,6 +1505,10 @@ function renderSettingsForm(cfg) {
                         <h3>Modem73 Connection</h3>
                         <label>Host<input type="text" id="cfg-modem73-host" value="${escapeHtml(network.modem73_host || '127.0.0.1')}"></label>
                         <label>KISS TCP Port<input type="number" id="cfg-modem73-port" value="${network.modem73_port || 8001}" min="1" max="65535"></label>
+                        <label>Control Port<input type="number" id="cfg-modem73-control-port" value="${network.modem73_control_port || 8002}" min="1" max="65535"></label>
+                        <label class="settings-checkbox"><input type="checkbox" id="cfg-modem73-lan-mode" ${network.modem73_lan_mode ? 'checked' : ''}> LAN Mode (bind 0.0.0.0)</label>
+                        <button type="button" class="btn btn-sm" id="modem73-test-control">Test Control Port</button>
+                        <span id="modem73-control-result" class="settings-hint"></span>
                     </div>
                     <div class="settings-group">
                         <h3>Audio Device</h3>
@@ -1885,6 +1889,22 @@ async function loadModemPanel() {
             }
         });
 
+        // control port test
+        document.getElementById('modem73-test-control').addEventListener('click', async () => {
+            const controlResult = document.getElementById('modem73-control-result');
+            controlResult.textContent = 'Testing...';
+            try {
+                const result = await apiCall('/system/modem73-control-test', { method: 'POST' });
+                controlResult.textContent = result.reachable
+                    ? `Control port ${result.port} reachable`
+                    : `Control port ${result.port} not reachable`;
+                controlResult.className = result.reachable ? 'settings-hint ok' : 'settings-hint error';
+            } catch (e) {
+                controlResult.textContent = 'Test failed: ' + e.message;
+                controlResult.className = 'settings-hint error';
+            }
+        });
+
         // Wire up all preview inputs
         document.querySelectorAll('#modem73-settings input, #modem73-settings select, #modem73-settings textarea').forEach(el => {
             el.addEventListener('input', updateModem73Preview);
@@ -1946,17 +1966,22 @@ function updateModem73Preview() {
 
     const callsign = document.getElementById('cfg-callsign').value || 'K3DEP';
     const port = document.getElementById('cfg-modem73-port').value || '8001';
+    const controlPort = document.getElementById('cfg-modem73-control-port').value || '8002';
     const deviceManual = document.getElementById('cfg-modem73-device-manual');
     const deviceSel = document.getElementById('cfg-modem73-device');
     const device = (deviceManual.disabled ? deviceSel.value : deviceManual.value) || '';
     const pttSel = document.getElementById('cfg-modem73-ptt').value;
     const headless = document.getElementById('cfg-modem73-headless').checked ? '--headless' : '';
     const extra = document.getElementById('cfg-modem73-extra').value.trim();
+    const lanMode = document.getElementById('cfg-modem73-lan-mode').checked;
 
     let parts = [`~/bin/modem73-amd64`];
 
     parts.push(`--callsign ${callsign}`);
     parts.push(`-p ${port}`);
+    parts.push(`--control-port ${controlPort}`);
+
+    if (lanMode) parts.push(`--bind 0.0.0.0`);
 
     if (device) parts.push(`--device ${device}`);
 
@@ -1991,6 +2016,8 @@ async function saveSettings() {
             modem_type: (document.getElementById('cfg-modem-type') || {}).value || 'direwolf',
             modem73_host: (document.getElementById('cfg-modem73-host') || {}).value || '127.0.0.1',
             modem73_port: parseInt((document.getElementById('cfg-modem73-port') || {}).value) || 8001,
+            modem73_control_port: parseInt((document.getElementById('cfg-modem73-control-port') || {}).value) || 8002,
+            modem73_lan_mode: document.getElementById('cfg-modem73-lan-mode')?.checked || false,
             modem73_cli_args: (document.getElementById('cfg-modem73-cli-preview') || {}).value || ''
         },
         sync: {
