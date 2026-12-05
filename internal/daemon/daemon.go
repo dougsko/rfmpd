@@ -75,14 +75,21 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			return nil, fmt.Errorf("failed to start Modem73: %w", err)
 		}
 
-		// Set control port and establish control connection if configured
+		// Set control port and establish control connection
+		// Default to 8073 if not configured so Modem73 control
+		// works out of the box without explicit config.
 		mc, ok := client.(*network.Modem73Client)
-		if ok && cfg.Network.Modem73ControlPort > 0 {
-			mc.ControlPort = cfg.Network.Modem73ControlPort
+		if ok {
+			controlPort := cfg.Network.Modem73ControlPort
+			if controlPort <= 0 {
+				controlPort = 8073
+				cfg.Network.Modem73ControlPort = controlPort
+			}
+			mc.ControlPort = controlPort
 			go func() {
 				ctx := context.Background()
 				if err := mc.ControlConnect(ctx); err != nil {
-					logger.Warn("Could not connect to Modem73 control port", "port", cfg.Network.Modem73ControlPort, "err", err)
+					logger.Warn("Could not connect to Modem73 control port", "port", controlPort, "err", err)
 				} else {
 					go mc.ControlRun(ctx)
 				}

@@ -412,7 +412,6 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			merged.Network.DirewolfPort = incoming.Network.DirewolfPort
 		}
 		merged.Network.OfflineMode = incoming.Network.OfflineMode
-		merged.Network.OfflineMode = incoming.Network.OfflineMode
 		if incoming.Network.ModemType != "" {
 			merged.Network.ModemType = incoming.Network.ModemType
 		}

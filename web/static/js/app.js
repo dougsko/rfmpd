@@ -1507,7 +1507,7 @@ function renderSettingsForm(cfg) {
                         <label>KISS TCP Port<input type="number" id="cfg-modem73-port" value="${network.modem73_port || 8001}" min="1" max="65535"></label>
                         <label>Control Port<input type="number" id="cfg-modem73-control-port" value="${network.modem73_control_port || 8073}" min="1" max="65535"></label>
                         <label class="settings-checkbox"><input type="checkbox" id="cfg-modem73-lan-mode" ${network.modem73_lan_mode ? 'checked' : ''}> LAN Mode (bind 0.0.0.0)</label>
-<label class="settings-group">
+                        <div class="settings-group">
   <h4>Decoder Selection</h4>
   <div class="modem73-decoder-group">
     <label>Modem Type
@@ -1531,11 +1531,11 @@ function renderSettingsForm(cfg) {
       <input type="text" id="cfg-modem73-code-rate" placeholder="1/2" class="modem73-decoder-control">
     </label>
   </div>
-</label>
+</div>
                                                 <div class="settings-group">
-                            <h4>Control Status</h3>
+                            <h4>Control Status</h4>
                             <span id="modem73-control-status" class="settings-hint status-indicator" data-status="disconnected">❌ Disconnected</span>
-                            <button type="button" class="btn btn-sm" id="modem73-send-command">Send Command</h3>
+                            <button type="button" class="btn btn-sm" id="modem73-send-command">Send Command</button>
                             <input type="text" id="modem73-command-input" placeholder="Enter command (e.g. status)" min="1" max="200" style="width: 200px; margin-left: 8px;">
                             <button type="button" class="btn btn-sm" id="modem73-set-decoders">Set Decoders</button>
                         </div>
@@ -1994,23 +1994,9 @@ async function loadModemPanel() {
             el.addEventListener('change', updateModem73Preview);
         });
 
-            resultEl.textContent = "Error: " + e.message;
-            resultEl.className = "settings-hint error";
-        }
-    });
-
-    // Wire up all preview inputs
-    document.querySelectorAll("#modem73-settings input, #modem73-settings select, #modem73-settings textarea").forEach(el => {
-        el.addEventListener("input", updateModem73Preview);
-        el.addEventListener("change", updateModem73Preview);
-    });
-
+        updateModem73Preview();
     }
 
-    updateModem73Preview();
-}
-
-function setupPresetButtons() {
     const hamlibBtn = document.getElementById('preset-hamlib');
     const rigctlBtn = document.getElementById('preset-rigctl');
     const minimalBtn = document.getElementById('preset-minimal');
@@ -2108,7 +2094,7 @@ function updateModem73Preview() {
     }
 
     // Decoder selection
-    const modemType = document.getElementById('cfg-modem73-modem-type').value;
+    modemType = document.getElementById('cfg-modem73-modem-type').value;
     if (modemType !== 'auto') {
         const typeMap = { ofdm: '--decoder ofdm', robust: '--decoder robust', mfsk: '--decoder mfsk' };
         if (typeMap[modemType]) parts.push(typeMap[modemType]);

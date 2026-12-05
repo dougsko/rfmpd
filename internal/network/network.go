@@ -6,8 +6,6 @@ import (
 )
 
 // NetworkClient is the interface that all modem clients must implement.
-
-// NetworkClient is the interface that all modem clients must implement.
 // It abstracts over Direwolf and Modem73 (or any future modem) so the
 // daemon and API layers can work with any implementation.
 type NetworkClient interface {

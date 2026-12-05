@@ -49,6 +49,8 @@ func NewModem73Manager() *Modem73Manager {
 
 // DiscoverModem73Binary finds the Modem73 binary in standard locations.
 // If explicitPath is non-empty, it is used directly (after expansion).
+// RFMPD_MODEM73_BINARY_PATH environment variable can be used as an alternative
+// to the config file for specifying the binary path.
 func DiscoverModem73Binary(explicitPath string) (string, error) {
 	if explicitPath != "" {
 		expanded := config.ExpandPath(explicitPath)
@@ -56,6 +58,15 @@ func DiscoverModem73Binary(explicitPath string) (string, error) {
 			return expanded, nil
 		}
 		return "", fmt.Errorf("modem73 binary not found at configured path %q", expanded)
+	}
+
+	// Check environment variable for binary path (overrides defaults but not config)
+	if binaryPath := os.Getenv("RFMPD_MODEM73_BINARY_PATH"); binaryPath != "" {
+		expanded := config.ExpandPath(binaryPath)
+		if info, err := os.Stat(expanded); err == nil && !info.IsDir() {
+			return expanded, nil
+		}
+		return "", fmt.Errorf("modem73 binary not found at env path %q", binaryPath)
 	}
 
 	home, err := os.UserHomeDir()
