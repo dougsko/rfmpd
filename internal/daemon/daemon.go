@@ -68,6 +68,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		// Create and configure Modem73Manager
 		modem73Mgr := NewModem73Manager()
 		modem73Mgr.SetCLIArgs(cfg.Network.Modem73CLIArgs)
+		modem73Mgr.SetBinaryPath(cfg.Network.Modem73BinaryPath)
 
 		// Start the Modem73 process
 		if _, err := modem73Mgr.StartModem73(); err != nil {
@@ -762,7 +763,7 @@ func (d *Daemon) GetLatestRelease() *api.ReleaseInfo {
 	if arch == "arm" {
 		arch = "armv7"
 	}
-	
+
 	downloadURL := ""
 	for _, asset := range release.Assets {
 		if strings.Contains(asset.BrowserDownloadURL, arch) {
@@ -878,7 +879,6 @@ func (d *Daemon) UpdateToLatestRelease() error {
 
 	return nil
 }
-
 
 func (d *Daemon) GetDB() interface{} {
 	return d.DB
@@ -1003,15 +1003,15 @@ func (d *Daemon) DirewolfWriteConfig(configPath string, content string) error {
 // we assume it carries an encoding header and decode it.
 // Modem73Status returns whether the Modem73 control connection is active and the control port.
 func (d *Daemon) Modem73Status() (bool, int) {
-	if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
-		return mc.IsControlConnected(), mc.ControlPort
+	if mc, ok := d.NetworkClient.(network.Modem73Controller); ok {
+		return mc.IsControlConnected(), mc.ControlPortNumber()
 	}
 	return false, 0
 }
 
 // Modem73ControlRequest sends a control command and returns the raw JSON response.
 func (d *Daemon) Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) {
-	mc, ok := d.NetworkClient.(*network.Modem73Client)
+	mc, ok := d.NetworkClient.(network.Modem73Controller)
 	if !ok {
 		return nil, fmt.Errorf("modem73 client not active")
 	}
@@ -1023,7 +1023,7 @@ func (d *Daemon) Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeo
 
 // SendModem73Command sends a raw command to the Modem73 control port.
 func (d *Daemon) SendModem73Command(cmd network.Modem73ControlCommand) error {
-	mc, ok := d.NetworkClient.(*network.Modem73Client)
+	mc, ok := d.NetworkClient.(network.Modem73Controller)
 	if !ok {
 		return fmt.Errorf("modem73 client not active")
 	}

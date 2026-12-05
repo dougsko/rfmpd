@@ -335,6 +335,70 @@ install_rfmpd_binary() {
   log_success "Installed rfmpd to $BIN_DIR/rfmpd"
 }
 
+# Install Modem73 binary (optional). The Modem73 binary is published in the
+# dougsko/modem73-image repo. Set MODEM73_IMAGE_REPO (e.g. "dougsko/modem73-image")
+# to enable this step; otherwise it is skipped.
+install_modem73_binary() {
+  if [[ -z "${MODEM73_IMAGE_REPO:-}" ]]; then
+    log_info "Modem73 binary install skipped (MODEM73_IMAGE_REPO not set)."
+    return 0
+  fi
+  echo
+  ask "Install the optional Modem73 modem binary from ${MODEM73_IMAGE_REPO}? (y/N): " yn "N"
+  [[ "$yn" != "y" && "$yn" != "Y" ]] && { log_info "Skipping Modem73 binary."; return 0; }
+
+  local arch platform
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64|amd64)  platform="amd64" ;;
+    aarch64|arm64) platform="arm64" ;;
+    armv7l|armv6l) platform="armv7" ;;
+    *) log_error "Unsupported architecture for Modem73: $arch"; return 1 ;;
+  esac
+
+  local tmp; tmp="$(mktemp -d)"
+  local installed=0
+
+  # Try a release asset first, then fall back to a raw binary on the main branch.
+  local tag=""
+  tag=$(curl -fsSL "https://api.github.com/repos/${MODEM73_IMAGE_REPO}/releases/latest" 2>/dev/null \
+    | python3 -c "import sys,json; print(json.load(sys.stdin).get('tag_name',''))" 2>/dev/null || true)
+
+  local urls=()
+  if [[ -n "$tag" ]]; then
+    urls+=("https://github.com/${MODEM73_IMAGE_REPO}/releases/download/${tag}/modem73-${platform}")
+  fi
+  urls+=("https://raw.githubusercontent.com/${MODEM73_IMAGE_REPO}/main/bin/modem73-${platform}")
+
+  local url
+  for url in "${urls[@]}"; do
+    log_info "Trying $url"
+    if curl -fsSL "$url" -o "$tmp/modem73" 2>/dev/null && [[ -s "$tmp/modem73" ]]; then
+      if install -m 0755 "$tmp/modem73" "$BIN_DIR/modem73"; then
+        installed=1
+        break
+      fi
+    fi
+  done
+
+  rm -rf "$tmp"
+
+  if [[ $installed -eq 1 ]]; then
+    log_success "Installed Modem73 binary to $BIN_DIR/modem73"
+    # Point rfmpd at the installed binary when we can.
+    if [[ -f "$CONFIG_DIR/config.yaml" ]]; then
+      if ! grep -q "modem73_binary_path" "$CONFIG_DIR/config.yaml"; then
+        sed -i "/^network:/a\\  modem73_binary_path: \"$BIN_DIR/modem73\"" "$CONFIG_DIR/config.yaml" 2>/dev/null || true
+      fi
+    fi
+    return 0
+  fi
+
+  log_warn "Could not install the Modem73 binary automatically."
+  log_info "You can install it manually and set network.modem73_binary_path in the config."
+  return 1
+}
+
 write_rfmpd_config() {
   local cfg="$CONFIG_DIR/config.yaml"
   if [[ -f "$cfg" ]]; then
@@ -539,6 +603,11 @@ main() {
   # 4. Install rfmpd binary
   log_info "Step 4/6: Installing rfmpd binary..."
   install_rfmpd_binary
+  echo
+
+  # 4.5. Install Modem73 binary (optional)
+  log_info "Step 4.5/6: Installing Modem73 binary (optional)..."
+  install_modem73_binary
   echo
 
   # 5. Write config

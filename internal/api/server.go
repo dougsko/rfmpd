@@ -51,8 +51,8 @@ type DaemonInterface interface {
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
 	// Modem73 management
-	Modem73Status() (bool, int) // Returns if control connection is established and control port number
-	SendModem73Command(cmd network.Modem73ControlCommand) error // Sends a control command to Modem73
+	Modem73Status() (bool, int)                                                                      // Returns if control connection is established and control port number
+	SendModem73Command(cmd network.Modem73ControlCommand) error                                      // Sends a control command to Modem73
 	Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) // Sends a control command and returns the raw JSON response
 }
 

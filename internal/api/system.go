@@ -41,7 +41,11 @@ func (s *Server) handleSystemAudioDevices(w http.ResponseWriter, r *http.Request
 
 	out, err := exec.Command("arecord", "-l").CombinedOutput()
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"detail": "failed to list audio devices"})
+		// arecord not available (e.g. no ALSA). Return an empty list so the
+		// frontend can still render without crashing.
+		writeJSON(w, 200, map[string]interface{}{
+			"devices": []systemAudioDevice{},
+		})
 		return
 	}
 
@@ -119,11 +123,16 @@ func (s *Server) handleSystemRigModels(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := exec.Command("rigctl", "-l").CombinedOutput()
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"detail": "failed to list rig models: " + err.Error()})
+		// rigctl not available (e.g. not installed). Return empty list gracefully.
+		writeJSON(w, 200, map[string]interface{}{
+			"models": []systemRigModel{},
+		})
 		return
 	}
+
+	models := parseRigctlModels(string(out))
 	writeJSON(w, 200, map[string]interface{}{
-		"models": parseRigctlModels(string(out)),
+		"models": models,
 	})
 }
 
@@ -172,11 +181,6 @@ func (s *Server) handleSystemRigProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-
-// handleSystemModem73Status returns Modem73 connection status.
-
-
-
 // handleSystemModem73Status returns Modem73 connection status.
 func (s *Server) handleSystemModem73Status(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -189,9 +193,9 @@ func (s *Server) handleSystemModem73Status(w http.ResponseWriter, r *http.Reques
 
 	// Return status information
 	writeJSON(w, 200, map[string]interface{}{
-		"kiss_port":       8001,
-		"control_port":    8073,
-		"kiss_connected":  false,
+		"kiss_port":         s.daemon.GetFullConfig().Network.Modem73Port,
+		"control_port":      s.daemon.GetFullConfig().Network.Modem73ControlPort,
+		"kiss_connected":    false,
 		"control_connected": connected,
 	})
 }
@@ -205,7 +209,7 @@ func (s *Server) handleSystemModem73Config(w http.ResponseWriter, r *http.Reques
 
 	// Return config information
 	writeJSON(w, 200, map[string]interface{}{
-		"control_port": 8073,
+		"control_port": s.daemon.GetFullConfig().Network.Modem73ControlPort,
 	})
 }
 
@@ -222,26 +226,64 @@ func (s *Server) handleSystemModem73Control(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 400, map[string]string{"detail": "invalid request body"})
 		return
 	}
-	
+
 	var cmd network.Modem73ControlCommand
 	if cmdJSON["cmd"] != nil {
 		cmd.Cmd = cmdJSON["cmd"].(string)
+	} else if cmdJSON["command"] != nil {
+		cmd.Cmd = cmdJSON["command"].(string)
 	}
-	
+
+	// Pass through all set_config fields so frontend can configure decoders
+	if v, ok := cmdJSON["modem_type"]; ok {
+		switch val := v.(type) {
+		case float64:
+			cmd.ModemType = int(val)
+		case string:
+			cmd.ModemType = 0 // fallthrough - handled as string by modem73
+			_ = val
+		}
+	}
+	if v, ok := cmdJSON["robust_mode"]; ok {
+		switch val := v.(type) {
+		case float64:
+			cmd.RobustMode = int(val)
+		}
+	}
+	if v, ok := cmdJSON["mfsk_mode"]; ok {
+		switch val := v.(type) {
+		case float64:
+			cmd.MFSKMode = int(val)
+		}
+	}
+	if v, ok := cmdJSON["modulation"]; ok {
+		switch val := v.(type) {
+		case string:
+			cmd.Modulation = val
+		}
+	}
+	if v, ok := cmdJSON["code_rate"]; ok {
+		switch val := v.(type) {
+		case string:
+			cmd.CodeRate = val
+		}
+	}
+
 	connConnected, connPort := s.daemon.Modem73Status()
 	if !connConnected {
 		writeJSON(w, 400, map[string]string{"detail": "control port not connected"})
 		return
 	}
-	
+
 	if err := s.daemon.SendModem73Command(cmd); err != nil {
 		writeJSON(w, 500, map[string]string{"detail": "failed to send control command: " + err.Error()})
 		return
 	}
-	
+
 	writeJSON(w, 200, map[string]interface{}{
 		"status":       "sent",
 		"control_port": connPort,
+		"command":      cmd.Cmd,
 	})
 }
 
@@ -270,4 +312,3 @@ func itoa(n int) string {
 	}
 	return string(s)
 }
-

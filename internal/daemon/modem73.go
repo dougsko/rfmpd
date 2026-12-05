@@ -10,42 +10,54 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dougsko/rfmpd/internal/config"
 )
 
 // Modem73Manager manages the Modem73 process lifecycle.
 type Modem73Manager struct {
-	mu                  sync.Mutex
-	cmd                 *exec.Cmd
-	process             *os.Process
-	logFile             *os.File
-	logFilePath         string
-	logChannel          chan string
-	doneChan            chan struct{}
-	logPipe             *io.PipeWriter
-	restartPolicy       RestartPolicy
-	restartCount        int
-	restartDelay        time.Duration
-	restartBackoff      float64
-	restartDelayMax     time.Duration
-	lastExitCode        int
+	mu                   sync.Mutex
+	cmd                  *exec.Cmd
+	process              *os.Process
+	logFile              *os.File
+	logFilePath          string
+	logChannel           chan string
+	doneChan             chan struct{}
+	logPipe              *io.PipeWriter
+	restartPolicy        RestartPolicy
+	restartCount         int
+	restartDelay         time.Duration
+	restartBackoff       float64
+	restartDelayMax      time.Duration
+	lastExitCode         int
 	lastExitCodeObtained bool
-	cliArgs             string
+	cliArgs              string
+	binaryPath           string
 }
 
 // NewModem73Manager creates a new Modem73Manager with default settings.
 func NewModem73Manager() *Modem73Manager {
 	return &Modem73Manager{
-		logChannel:     make(chan string, 1024),
-		doneChan:       make(chan struct{}),
-		restartPolicy:  RestartNever,
-		restartDelay:   defaultRestartDelay,
-		restartBackoff: defaultRestartBackoff,
+		logChannel:      make(chan string, 1024),
+		doneChan:        make(chan struct{}),
+		restartPolicy:   RestartNever,
+		restartDelay:    defaultRestartDelay,
+		restartBackoff:  defaultRestartBackoff,
 		restartDelayMax: defaultRestartDelayMax,
 	}
 }
 
 // DiscoverModem73Binary finds the Modem73 binary in standard locations.
-func DiscoverModem73Binary() (string, error) {
+// If explicitPath is non-empty, it is used directly (after expansion).
+func DiscoverModem73Binary(explicitPath string) (string, error) {
+	if explicitPath != "" {
+		expanded := config.ExpandPath(explicitPath)
+		if info, err := os.Stat(expanded); err == nil && !info.IsDir() {
+			return expanded, nil
+		}
+		return "", fmt.Errorf("modem73 binary not found at configured path %q", expanded)
+	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -69,7 +81,8 @@ func DiscoverModem73Binary() (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("no Modem73 binary found in standard locations")
+	return "", fmt.Errorf("no Modem73 binary found in standard locations; " +
+		"install it from https://github.com/dougsko/modem73-image or set network.modem73_binary_path")
 }
 
 // SetRestartPolicy sets the restart policy for Modem73.
@@ -108,6 +121,14 @@ func (m *Modem73Manager) SetCLIArgs(args string) {
 	m.cliArgs = args
 }
 
+// SetBinaryPath sets an explicit path to the Modem73 binary. When empty,
+// the binary is discovered in standard locations.
+func (m *Modem73Manager) SetBinaryPath(path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.binaryPath = path
+}
+
 // StartModem73 starts Modem73 with the configured CLI args.
 func (m *Modem73Manager) StartModem73() (*os.Process, error) {
 	m.mu.Lock()
@@ -118,9 +139,10 @@ func (m *Modem73Manager) StartModem73() (*os.Process, error) {
 	}
 
 	cliArgs := m.cliArgs
+	binaryPath := m.binaryPath
 
-	// Discover binary
-	binary, err := DiscoverModem73Binary()
+	// Discover binary (or use the explicit path if configured)
+	binary, err := DiscoverModem73Binary(binaryPath)
 	if err != nil {
 		return nil, err
 	}

@@ -1,8 +1,8 @@
 package daemon
 
 import (
-	"path"
 	"os"
+	"path"
 	"testing"
 	"time"
 )
@@ -128,4 +128,3 @@ func TestIsRunningInitiallyFalse(t *testing.T) {
 		t.Fatal("IsRunning should return false initially")
 	}
 }
-

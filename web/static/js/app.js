@@ -1507,11 +1507,37 @@ function renderSettingsForm(cfg) {
                         <label>KISS TCP Port<input type="number" id="cfg-modem73-port" value="${network.modem73_port || 8001}" min="1" max="65535"></label>
                         <label>Control Port<input type="number" id="cfg-modem73-control-port" value="${network.modem73_control_port || 8073}" min="1" max="65535"></label>
                         <label class="settings-checkbox"><input type="checkbox" id="cfg-modem73-lan-mode" ${network.modem73_lan_mode ? 'checked' : ''}> LAN Mode (bind 0.0.0.0)</label>
-                        <div class="settings-group">
+<label class="settings-group">
+  <h4>Decoder Selection</h4>
+  <div class="modem73-decoder-group">
+    <label>Modem Type
+      <select id="cfg-modem73-modem-type">
+        <option value="auto" ${(network.modem73_modem_type || 'auto') === 'auto' ? 'selected' : ''}>Auto</option>
+        <option value="ofdm" ${network.modem73_modem_type === 'ofdm' ? 'selected' : ''}>OFDM</option>
+        <option value="robust" ${network.modem73_modem_type === 'robust' ? 'selected' : ''}>Robust</option>
+        <option value="mfsk" ${network.modem73_modem_type === 'mfsk' ? 'selected' : ''}>MFSK</option>
+      </select>
+    </label>
+    <label>Robust Mode (0/1)
+      <input type="number" id="cfg-modem73-robust-mode" min="0" max="1" value="${network.modem73_robust_mode || 0}" class="modem73-decoder-control">
+    </label>
+    <label>MFSK Mode
+      <input type="number" id="cfg-modem73-mfsk-mode" min="0" value="${network.modem73_mfsk_mode || 0}" class="modem73-decoder-control">
+    </label>
+    <label>Modulation (e.g., bpsk)
+      <input type="text" id="cfg-modem73-modulation" placeholder="bpsk" class="modem73-decoder-control">
+    </label>
+    <label>Code Rate (e.g., 1/2)
+      <input type="text" id="cfg-modem73-code-rate" placeholder="1/2" class="modem73-decoder-control">
+    </label>
+  </div>
+</label>
+                                                <div class="settings-group">
                             <h4>Control Status</h3>
                             <span id="modem73-control-status" class="settings-hint status-indicator" data-status="disconnected">❌ Disconnected</span>
                             <button type="button" class="btn btn-sm" id="modem73-send-command">Send Command</h3>
                             <input type="text" id="modem73-command-input" placeholder="Enter command (e.g. status)" min="1" max="200" style="width: 200px; margin-left: 8px;">
+                            <button type="button" class="btn btn-sm" id="modem73-set-decoders">Set Decoders</button>
                         </div>
                         <span id="modem73-control-result" class="settings-hint"></span>
                     </div>
@@ -1565,8 +1591,8 @@ function renderSettingsForm(cfg) {
                     <div class="settings-group">
                         <h3>Presets</h3>
                         <div class="modem73-presets">
-                            <button type="button" class="btn btn-sm" id="preset-hawk">Hamlib direct (hawk)</button>
-                            <button type="button" class="btn btn-sm" id="preset-wario">Rigctl remote (wario)</button>
+                            <button type="button" class="btn btn-sm" id="preset-hamlib">Hamlib direct (hamlib)</button>
+                            <button type="button" class="btn btn-sm" id="preset-rigctl">Rigctl remote (rigctl)</button>
                             <button type="button" class="btn btn-sm" id="preset-minimal">Minimal</button>
                         </div>
                     </div>
@@ -1894,27 +1920,6 @@ async function loadModemPanel() {
             }
         });
 
-        // Check and display modem73 control status
-        async function updateControlStatus() {
-            try {
-                const status = await apiCall('/system/modem73-status');
-                const statusEl = document.getElementById('modem73-control-status');
-                if (!statusEl) return;
-                
-                const classMap = {
-                    'connected': 'status-indicator connected',
-                    'disconnected': 'status-indicator disconnected'
-                };
-                statusEl.className = statusEl.dataset.status + ' ' + 
-                    (status.control_connected ? 'connected' : 'disconnected');
-                statusEl.textContent = status.control_connected 
-                    ? '✅ Connected' : '❌ Disconnected';
-                statusEl.dataset.status = status.control_connected ? 'connected' : 'disconnected';
-            } catch (e) {
-                console.error('Failed to update control status:', e);
-            }
-        }
-
         // Send command to Modem73 via API
         document.getElementById('modem73-send-command').addEventListener('click', async () => {
             const input = document.getElementById('modem73-command-input');
@@ -1938,6 +1943,47 @@ async function loadModemPanel() {
             }
         });
 
+        // Set decoder configuration via set_config command
+        document.getElementById('modem73-set-decoders').addEventListener('click', async () => {
+            const resultEl = document.getElementById('modem73-control-result');
+            const modemType = document.getElementById('cfg-modem73-modem-type').value;
+            const robustMode = document.getElementById('cfg-modem73-robust-mode').value;
+            const mfskMode = document.getElementById('cfg-modem73-mfsk-mode').value;
+            const modulation = document.getElementById('cfg-modem73-modulation').value.trim();
+            const codeRate = document.getElementById('cfg-modem73-code-rate').value.trim();
+
+            resultEl.textContent = 'Sending...';
+            try {
+                // Build set_config command payload
+                const payload = { cmd: 'set_config' };
+                if (modemType !== 'auto') {
+                    // map to modem_type numeric field
+                    const typeMap = { ofdm: 0, robust: 1, mfsk: 2 };
+                    payload.modem_type = typeMap[modemType] !== undefined ? typeMap[modemType] : 0;
+                }
+                if (robustMode !== '') payload.robust_mode = parseInt(robustMode) || 0;
+                if (mfskMode !== '') payload.mfsk_mode = parseInt(mfskMode) || 0;
+                if (modulation) payload.modulation = modulation;
+                if (codeRate) payload.code_rate = codeRate;
+
+                // Also send modem type string if selected
+                if (modemType !== 'auto') {
+                    // The backend can interpret the string; include it too
+                    payload.modem_type_str = modemType;
+                }
+
+                await apiCall('/system/modem73-control', { 
+                    method: 'POST', 
+                    body: JSON.stringify(payload) 
+                });
+                resultEl.textContent = 'Decoder config sent';
+                resultEl.className = 'settings-hint ok';
+            } catch (e) {
+                resultEl.textContent = 'Error: ' + e.message;
+                resultEl.className = 'settings-hint error';
+            }
+        });
+
         // Update control status periodically
         updateControlStatus();
         setInterval(updateControlStatus, 5000); // Check every 5 seconds
@@ -1948,27 +1994,6 @@ async function loadModemPanel() {
             el.addEventListener('change', updateModem73Preview);
         });
 
-        modemPanelWired = true;
-
-    // Update control status periodically
-    updateControlStatus();
-    setInterval(updateControlStatus, 5000);  // Check every 5 seconds
-
-    // Send command to Modem73
-    document.getElementById("modem73-send-command").addEventListener("click", async () => {
-        const input = document.getElementById("modem73-command-input");
-        const command = input.value.trim();
-        if (!command) return;
-        const resultEl = document.getElementById("modem73-control-result");
-        resultEl.textContent = "Sending...";
-        try {
-            await apiCall("/system/modem73-control", {
-                method: "POST",
-                body: JSON.stringify({ command: command })
-            });
-            resultEl.textContent = "Command sent";
-            resultEl.className = "settings-hint ok";
-        } catch (e) {
             resultEl.textContent = "Error: " + e.message;
             resultEl.className = "settings-hint error";
         }
@@ -1986,11 +2011,11 @@ async function loadModemPanel() {
 }
 
 function setupPresetButtons() {
-    const hawkBtn = document.getElementById('preset-hawk');
-    const warioBtn = document.getElementById('preset-wario');
+    const hamlibBtn = document.getElementById('preset-hamlib');
+    const rigctlBtn = document.getElementById('preset-rigctl');
     const minimalBtn = document.getElementById('preset-minimal');
 
-    if (hawkBtn) hawkBtn.onclick = () => {
+    if (hamlibBtn) hamlibBtn.onclick = () => {
         document.getElementById('cfg-modem73-host').value = '127.0.0.1';
         document.getElementById('cfg-modem73-port').value = '8001';
         document.getElementById('cfg-modem73-ptt').value = 'hamlib';
@@ -2002,7 +2027,7 @@ function setupPresetButtons() {
         updateModem73Preview();
     };
 
-    if (warioBtn) warioBtn.onclick = () => {
+    if (rigctlBtn) rigctlBtn.onclick = () => {
         document.getElementById('cfg-modem73-host').value = '127.0.0.1';
         document.getElementById('cfg-modem73-port').value = '8001';
         document.getElementById('cfg-modem73-ptt').value = 'rigctl';
@@ -2082,6 +2107,21 @@ function updateModem73Preview() {
         if (baud && baud !== '0') parts.push(`--hamlib-baud ${baud}`);
     }
 
+    // Decoder selection
+    const modemType = document.getElementById('cfg-modem73-modem-type').value;
+    if (modemType !== 'auto') {
+        const typeMap = { ofdm: '--decoder ofdm', robust: '--decoder robust', mfsk: '--decoder mfsk' };
+        if (typeMap[modemType]) parts.push(typeMap[modemType]);
+    }
+    const robustMode = document.getElementById('cfg-modem73-robust-mode').value;
+    if (robustMode && parseInt(robustMode) !== 0) parts.push(`--robust-mode ${robustMode}`);
+    const mfskMode = document.getElementById('cfg-modem73-mfsk-mode').value;
+    if (mfskMode && parseInt(mfskMode) > 0) parts.push(`--mfsk-mode ${mfskMode}`);
+    const modulation = document.getElementById('cfg-modem73-modulation').value.trim();
+    if (modulation) parts.push(`--modulation ${modulation}`);
+    const codeRate = document.getElementById('cfg-modem73-code-rate').value.trim();
+    if (codeRate) parts.push(`--code-rate ${codeRate}`);
+
     if (headless) parts.push(headless);
     if (extra) parts.push(extra);
 
@@ -2102,6 +2142,11 @@ async function saveSettings() {
             modem73_port: parseInt((document.getElementById('cfg-modem73-port') || {}).value) || 8001,
             modem73_control_port: parseInt((document.getElementById('cfg-modem73-control-port') || {}).value) || 8073,
             modem73_lan_mode: document.getElementById('cfg-modem73-lan-mode')?.checked || false,
+            modem73_modem_type: document.getElementById('cfg-modem73-modem-type')?.value || 'auto',
+            modem73_robust_mode: parseInt(document.getElementById('cfg-modem73-robust-mode')?.value) || 0,
+            modem73_mfsk_mode: parseInt(document.getElementById('cfg-modem73-mfsk-mode')?.value) || 0,
+            modem73_modulation: document.getElementById('cfg-modem73-modulation')?.value || '',
+            modem73_code_rate: document.getElementById('cfg-modem73-code-rate')?.value || '',
             modem73_cli_args: (document.getElementById('cfg-modem73-cli-preview') || {}).value || ''
         },
         sync: {

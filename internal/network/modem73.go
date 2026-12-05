@@ -20,62 +20,62 @@ import (
 // It also provides a control connection to Modem73's control port (8073)
 // which uses a JSON protocol with 4-byte big-endian length prefix.
 type Modem73Client struct {
-	Host         string
-	Port         int          // KISS data port (default 8001)
-	ControlPort  int          // Control/status port (default 8073)
-	Callsign     string
-	SSID         int
-	conn         net.Conn      // KISS data connection
-	controlConn  net.Conn     // Control connection
-	connected    bool           // KISS connection state
-	controlConnected bool         // Control connection state
-	mu           sync.Mutex
-	kiss         *KISSProtocol
-	logger       *slog.Logger
+	Host             string
+	Port             int // KISS data port (default 8001)
+	ControlPort      int // Control/status port (default 8073)
+	Callsign         string
+	SSID             int
+	conn             net.Conn // KISS data connection
+	controlConn      net.Conn // Control connection
+	connected        bool     // KISS connection state
+	controlConnected bool     // Control connection state
+	mu               sync.Mutex
+	kiss             *KISSProtocol
+	logger           *slog.Logger
 
-	OnFrame          func([]byte)
-	OnControlResp    func([]byte) // Callback for incoming control messages (raw JSON)
-	OnControlEvent   func(string, []byte) // Callback for control events (event type, JSON payload)
+	OnFrame        func([]byte)
+	OnControlResp  func([]byte)         // Callback for incoming control messages (raw JSON)
+	OnControlEvent func(string, []byte) // Callback for control events (event type, JSON payload)
 
 	// Request/response tracking
 	controlRequestCh chan []byte // Receives response JSON when request is sent
-	requestIDCounter   uint64
-	requestID         string
+	requestIDCounter uint64
+	requestID        string
 }
 
 // Modem73ControlCommand represents a command sent to the Modem73 control port.
 type Modem73ControlCommand struct {
-	Cmd  string                 `json:"cmd"`
+	Cmd string `json:"cmd"`
 	// Additional fields depend on command type
-	Command string              `json:"command,omitempty"`   // for rigctl
-	Data    string              `json:"data,omitempty"`      // for tx (base64)
-	OperMode int                `json:"oper_mode,omitempty"` // for tx
-	Limit   int                  `json:"limit,omitempty"`    // for rx_frame_history
-	SinceSeq uint64             `json:"since_seq,omitempty"` // for rx_frame_history
+	Command  string `json:"command,omitempty"`   // for rigctl
+	Data     string `json:"data,omitempty"`      // for tx (base64)
+	OperMode int    `json:"oper_mode,omitempty"` // for tx
+	Limit    int    `json:"limit,omitempty"`     // for rx_frame_history
+	SinceSeq uint64 `json:"since_seq,omitempty"` // for rx_frame_history
 	// For set_config - arbitrary fields
-	ModemType       int     `json:"modem_type,omitempty"`
-	RobustMode      int     `json:"robust_mode,omitempty"`
-	MFSKMode        int     `json:"mfsk_mode,omitempty"`
-	Modulation      string  `json:"modulation,omitempty"`
-	CodeRate        string  `json:"code_rate,omitempty"`
-	Postamble       bool    `json:"postamble,omitempty"`
-	ShortFrame      bool    `json:"short_frame,omitempty"`
-	CSMAEnabled     bool    `json:"csma_enabled,omitempty"`
-	CSMASyncOnly    bool    `json:"csma_sync_only,omitempty"`
-	CSMARanked      bool    `json:"csma_ranked,omitempty"`
-	BeaconIntervalS int     `json:"beacon_interval_s,omitempty"`
-	CSMAFastFloor   bool    `json:"csma_fast_floor,omitempty"`
-	CSMABand        int     `json:"csma_band,omitempty"`
-	CSMAQuietMS     int     `json:"csma_quiet_ms,omitempty"`
-	CSMACW          int     `json:"csma_cw,omitempty"`
-	CSMAResponderDither int   `json:"csma_responder_dither,omitempty"`
-	CSMABurst       int     `json:"csma_burst,omitempty"`
-	TXLeadTone      bool    `json:"tx_lead_tone,omitempty"`
-	CarrierThresholdDB float64 `json:"carrier_threshold_db,omitempty"`
-	SlotTimeMS      int     `json:"slot_time_ms,omitempty"`
-	TXDrive         float64 `json:"tx_drive,omitempty"`
-	TXBlankingEnabled bool    `json:"tx_blanking_enabled,omitempty"`
-	FragmentationEnabled bool  `json:"fragmentation_enabled,omitempty"`
+	ModemType            int     `json:"modem_type,omitempty"`
+	RobustMode           int     `json:"robust_mode,omitempty"`
+	MFSKMode             int     `json:"mfsk_mode,omitempty"`
+	Modulation           string  `json:"modulation,omitempty"`
+	CodeRate             string  `json:"code_rate,omitempty"`
+	Postamble            bool    `json:"postamble,omitempty"`
+	ShortFrame           bool    `json:"short_frame,omitempty"`
+	CSMAEnabled          bool    `json:"csma_enabled,omitempty"`
+	CSMASyncOnly         bool    `json:"csma_sync_only,omitempty"`
+	CSMARanked           bool    `json:"csma_ranked,omitempty"`
+	BeaconIntervalS      int     `json:"beacon_interval_s,omitempty"`
+	CSMAFastFloor        bool    `json:"csma_fast_floor,omitempty"`
+	CSMABand             int     `json:"csma_band,omitempty"`
+	CSMAQuietMS          int     `json:"csma_quiet_ms,omitempty"`
+	CSMACW               int     `json:"csma_cw,omitempty"`
+	CSMAResponderDither  int     `json:"csma_responder_dither,omitempty"`
+	CSMABurst            int     `json:"csma_burst,omitempty"`
+	TXLeadTone           bool    `json:"tx_lead_tone,omitempty"`
+	CarrierThresholdDB   float64 `json:"carrier_threshold_db,omitempty"`
+	SlotTimeMS           int     `json:"slot_time_ms,omitempty"`
+	TXDrive              float64 `json:"tx_drive,omitempty"`
+	TXBlankingEnabled    bool    `json:"tx_blanking_enabled,omitempty"`
+	FragmentationEnabled bool    `json:"fragmentation_enabled,omitempty"`
 }
 
 // Modem73Status represents the status response from get_status.
@@ -101,31 +101,31 @@ type Modem73Status struct {
 
 // Modem73Config represents the config response from get_config.
 type Modem73Config struct {
-	Callsign            string  `json:"callsign"`
-	ModemType           int     `json:"modem_type"`
-	RobustMode          int     `json:"robust_mode"`
-	MFSKMode            int     `json:"mfsk_mode"`
-	Modulation          string  `json:"modulation"`
-	CodeRate            string  `json:"code_rate"`
-	Postamble           bool    `json:"postamble"`
-	ShortFrame          bool    `json:"short_frame"`
-	PayloadSize         int     `json:"payload_size"`
-	CSMAEnabled         bool    `json:"csma_enabled"`
-	CSMASyncOnly        bool    `json:"csma_sync_only"`
-	CSMARanked          bool    `json:"csma_ranked"`
-	BeaconIntervalS     int     `json:"beacon_interval_s"`
-	CSMAFastFloor       bool    `json:"csma_fast_floor"`
-	CSMABand            int     `json:"csma_band"`
-	CSMAQuietMS         int     `json:"csma_quiet_ms"`
-	CSMACW              int     `json:"csma_cw"`
-	CSMAResponderDither int     `json:"csma_responder_dither"`
-	CSMABurst           int     `json:"csma_burst"`
-	TXLeadTone          bool    `json:"tx_lead_tone"`
-	CarrierThresholdDB  float64 `json:"carrier_threshold_db"`
-	SlotTimeMS          int     `json:"slot_time_ms"`
-	TXDrive             float64 `json:"tx_drive"`
-	TXBlankingEnabled   bool    `json:"tx_blanking_enabled"`
-	FragmentationEnabled bool   `json:"fragmentation_enabled"`
+	Callsign             string  `json:"callsign"`
+	ModemType            int     `json:"modem_type"`
+	RobustMode           int     `json:"robust_mode"`
+	MFSKMode             int     `json:"mfsk_mode"`
+	Modulation           string  `json:"modulation"`
+	CodeRate             string  `json:"code_rate"`
+	Postamble            bool    `json:"postamble"`
+	ShortFrame           bool    `json:"short_frame"`
+	PayloadSize          int     `json:"payload_size"`
+	CSMAEnabled          bool    `json:"csma_enabled"`
+	CSMASyncOnly         bool    `json:"csma_sync_only"`
+	CSMARanked           bool    `json:"csma_ranked"`
+	BeaconIntervalS      int     `json:"beacon_interval_s"`
+	CSMAFastFloor        bool    `json:"csma_fast_floor"`
+	CSMABand             int     `json:"csma_band"`
+	CSMAQuietMS          int     `json:"csma_quiet_ms"`
+	CSMACW               int     `json:"csma_cw"`
+	CSMAResponderDither  int     `json:"csma_responder_dither"`
+	CSMABurst            int     `json:"csma_burst"`
+	TXLeadTone           bool    `json:"tx_lead_tone"`
+	CarrierThresholdDB   float64 `json:"carrier_threshold_db"`
+	SlotTimeMS           int     `json:"slot_time_ms"`
+	TXDrive              float64 `json:"tx_drive"`
+	TXBlankingEnabled    bool    `json:"tx_blanking_enabled"`
+	FragmentationEnabled bool    `json:"fragmentation_enabled"`
 }
 
 // NewModem73Client creates a Modem73Client that will connect to the given
@@ -136,13 +136,13 @@ func NewModem73Client(host string, port int, callsign string, ssid int, logger *
 		port = 8001
 	}
 	return &Modem73Client{
-		Host:        host,
-		Port:        port,
-		ControlPort: 8073, // Modem73 default control port
-		Callsign:    callsign,
-		SSID:        ssid,
-		kiss:        NewKISSProtocol(0),
-		logger:      logger,
+		Host:             host,
+		Port:             port,
+		ControlPort:      8073, // Modem73 default control port
+		Callsign:         callsign,
+		SSID:             ssid,
+		kiss:             NewKISSProtocol(0),
+		logger:           logger,
 		controlRequestCh: make(chan []byte, 10), // Buffer for responses
 	}
 }
@@ -159,6 +159,11 @@ func (m *Modem73Client) IsControlConnected() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.controlConnected
+}
+
+// ControlPortNumber returns the control port configured on the client.
+func (m *Modem73Client) ControlPortNumber() int {
+	return m.ControlPort
 }
 
 // Connect opens a TCP connection to the modem's host:port, resets the
@@ -238,6 +243,9 @@ func (m *Modem73Client) Run(ctx context.Context) {
 		conn.SetReadDeadline(time.Now().Add(1 * time.Second))
 		n, err := conn.Read(buf)
 		if err != nil {
+			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+				continue // read timed out, but connection is still alive
+			}
 			m.mu.Lock()
 			if m.conn == conn {
 				m.connected = false
@@ -396,7 +404,11 @@ func (m *Modem73Client) SendFrame(info []byte) error {
 
 // ControlSendCommand sends a command to the Modem73 control port.
 // The command is sent as 4-byte big-endian length prefix + JSON payload.
-func (m *Modem73Client) ControlSendCommand(cmd *Modem73ControlCommand) error {
+func (m *Modem73Client) ControlSendCommand(cmd interface{}) error {
+	c, ok := cmd.(*Modem73ControlCommand)
+	if !ok {
+		return fmt.Errorf("invalid control command type %T", cmd)
+	}
 	m.mu.Lock()
 	conn := m.controlConn
 	connected := m.controlConnected
@@ -405,7 +417,7 @@ func (m *Modem73Client) ControlSendCommand(cmd *Modem73ControlCommand) error {
 		return fmt.Errorf("not connected to control port")
 	}
 
-	jsonBytes, err := json.Marshal(cmd)
+	jsonBytes, err := json.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("failed to marshal command: %w", err)
 	}
@@ -432,18 +444,17 @@ func (m *Modem73Client) fullCallsign() string {
 }
 
 // ControlSendRawCommand sends a raw JSON command (for commands not covered by struct).
-
-
-
-
-
 // ControlRequest sends a command and waits for a response with a timeout.
-func (m *Modem73Client) ControlRequest(cmd *Modem73ControlCommand, timeout time.Duration) ([]byte, error) {
+func (m *Modem73Client) ControlRequest(cmd interface{}, timeout time.Duration) ([]byte, error) {
+	c, ok := cmd.(*Modem73ControlCommand)
+	if !ok {
+		return nil, fmt.Errorf("invalid control command type %T", cmd)
+	}
 	// Send the command first
-	if err := m.ControlSendCommand(cmd); err != nil {
+	if err := m.ControlSendCommand(c); err != nil {
 		return nil, err
 	}
-	
+
 	// Wait for the response on the shared channel
 	select {
 	case resp := <-m.controlRequestCh:
