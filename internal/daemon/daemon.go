@@ -1001,6 +1001,26 @@ func (d *Daemon) DirewolfWriteConfig(configPath string, content string) error {
 //
 // If the first byte is one of those tags we treat the frame as raw; otherwise
 // we assume it carries an encoding header and decode it.
+// Modem73Status returns whether the Modem73 control connection is active and the control port.
+func (d *Daemon) Modem73Status() (bool, int) {
+	if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
+		return mc.IsControlConnected(), mc.ControlPort
+	}
+	return false, 0
+}
+
+// SendModem73Command sends a raw command to the Modem73 control port.
+func (d *Daemon) SendModem73Command(cmd string) error {
+	mc, ok := d.NetworkClient.(*network.Modem73Client)
+	if !ok {
+		return fmt.Errorf("modem73 client not active")
+	}
+	if !mc.IsControlConnected() {
+		return fmt.Errorf("control port not connected")
+	}
+	return mc.ControlSendCommand([]byte(cmd))
+}
+
 func (d *Daemon) unwrapPayload(info []byte) []byte {
 	if len(info) == 0 {
 		return nil

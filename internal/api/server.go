@@ -49,6 +49,9 @@ type DaemonInterface interface {
 	// Update management
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
+	// Modem73 management
+	Modem73Status() (bool, int) // Returns if control connection is established and control port number
+	SendModem73Command(cmd string) error // Sends a control command to Modem73
 }
 
 // ReleaseInfo holds info about a GitHub release.
@@ -173,7 +176,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/system/serial-ports", s.handleSystemSerialPorts)
 	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
 	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
-	s.mux.HandleFunc("/system/modem73-control-test", s.handleSystemModem73ControlTest)
+	s.mux.HandleFunc("/system/modem73-status", s.handleSystemModem73Status)
+	s.mux.HandleFunc("/system/modem73-control", s.handleSystemModem73Control)
 	// Direwolf management
 	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
 	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)

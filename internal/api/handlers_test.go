@@ -124,6 +124,14 @@ func (m *mockDaemon) UpdateToLatestRelease() error {
 	return nil
 }
 
+func (m *mockDaemon) Modem73Status() (bool, int) {
+	return false, 0
+}
+
+func (m *mockDaemon) SendModem73Command(cmd string) error {
+	return nil
+}
+
 type mockDB struct {
 	messages    []map[string]interface{}
 	channels    []map[string]interface{}

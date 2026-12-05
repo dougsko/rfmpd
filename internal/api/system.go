@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -195,26 +196,55 @@ func itoa(n int) string {
 	return string(s)
 }
 
-// handleSystemModem73ControlTest tests if the Modem73 control port is reachable.
-func (s *Server) handleSystemModem73ControlTest(w http.ResponseWriter, r *http.Request) {
+// handleSystemModem73Status returns Modem73 connection status.
+func (s *Server) handleSystemModem73Status(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+
+	daemonCfg := s.daemon.GetFullConfig()
+	writeJSON(w, 200, map[string]interface{}{
+		"kiss_port":      daemonCfg.Network.Modem73Port,
+		"control_port":   daemonCfg.Network.Modem73ControlPort,
+		"lan_mode":       daemonCfg.Network.Modem73LANMode,
+	})
+}
+
+// handleSystemModem73Control sends a control command to Modem73 via the control port.
+func (s *Server) handleSystemModem73Control(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 		return
 	}
-	// Get control port from config (default 8002)
-	controlPort := 8002
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort("localhost", itoa(controlPort)), 500*time.Millisecond)
-	if err == nil {
-		conn.Close()
-		writeJSON(w, 200, map[string]interface{}{
-			"reachable": true,
-			"port":      controlPort,
-		})
-	} else {
-		writeJSON(w, 200, map[string]interface{}{
-			"reachable": false,
-			"port":      controlPort,
-			"error":     err.Error(),
-		})
+
+	var body struct {
+		Command string `json:"command"`
 	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, 400, map[string]string{"detail": "invalid request body"})
+		return
+	}
+
+	if body.Command == "" {
+		writeJSON(w, 400, map[string]string{"detail": "command is required"})
+		return
+	}
+
+	controlConnected, controlPort := s.daemon.Modem73Status()
+	if !controlConnected {
+		writeJSON(w, 400, map[string]string{"detail": "control port not connected"})
+		return
+	}
+
+	if err := s.daemon.SendModem73Command(body.Command); err != nil {
+		writeJSON(w, 500, map[string]string{"detail": "failed to send control command: " + err.Error()})
+		return
+	}
+
+	writeJSON(w, 200, map[string]interface{}{
+		"status": "sent",
+		"command": body.Command,
+		"control_port": controlPort,
+	})
 }

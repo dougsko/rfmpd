@@ -1507,7 +1507,12 @@ function renderSettingsForm(cfg) {
                         <label>KISS TCP Port<input type="number" id="cfg-modem73-port" value="${network.modem73_port || 8001}" min="1" max="65535"></label>
                         <label>Control Port<input type="number" id="cfg-modem73-control-port" value="${network.modem73_control_port || 8002}" min="1" max="65535"></label>
                         <label class="settings-checkbox"><input type="checkbox" id="cfg-modem73-lan-mode" ${network.modem73_lan_mode ? 'checked' : ''}> LAN Mode (bind 0.0.0.0)</label>
-                        <button type="button" class="btn btn-sm" id="modem73-test-control">Test Control Port</button>
+                        <div class="settings-group">
+                            <h4>Control Status</h3>
+                            <span id="modem73-control-status" class="settings-hint status-indicator" data-status="disconnected">❌ Disconnected</span>
+                            <button type="button" class="btn btn-sm" id="modem73-send-command">Send Command</h3>
+                            <input type="text" id="modem73-command-input" placeholder="Enter command (e.g. status)" min="1" max="200" style="width: 200px; margin-left: 8px;">
+                        </div>
                         <span id="modem73-control-result" class="settings-hint"></span>
                     </div>
                     <div class="settings-group">
@@ -1889,22 +1894,54 @@ async function loadModemPanel() {
             }
         });
 
-        // control port test
-        document.getElementById('modem73-test-control').addEventListener('click', async () => {
-            const controlResult = document.getElementById('modem73-control-result');
-            controlResult.textContent = 'Testing...';
+        // Check and display modem73 control status
+        async function updateControlStatus() {
             try {
-                const result = await apiCall('/system/modem73-control-test', { method: 'POST' });
-                controlResult.textContent = result.reachable
-                    ? `Control port ${result.port} reachable`
-                    : `Control port ${result.port} not reachable`;
-                controlResult.className = result.reachable ? 'settings-hint ok' : 'settings-hint error';
+                const status = await apiCall('/system/modem73-status');
+                const statusEl = document.getElementById('modem73-control-status');
+                if (!statusEl) return;
+                
+                const classMap = {
+                    'connected': 'status-indicator connected',
+                    'disconnected': 'status-indicator disconnected'
+                };
+                statusEl.className = statusEl.dataset.status + ' ' + 
+                    (status.control_connected ? 'connected' : 'disconnected');
+                statusEl.textContent = status.control_connected 
+                    ? '✅ Connected' : '❌ Disconnected';
+                statusEl.dataset.status = status.control_connected ? 'connected' : 'disconnected';
             } catch (e) {
-                controlResult.textContent = 'Test failed: ' + e.message;
-                controlResult.className = 'settings-hint error';
+                console.error('Failed to update control status:', e);
+            }
+        }
+
+        // Send command to Modem73 via API
+        document.getElementById('modem73-send-command').addEventListener('click', async () => {
+            const input = document.getElementById('modem73-command-input');
+            const command = input.value.trim();
+            if (!command) return;
+            
+            const inputEl = document.getElementById('modem73-command-input');
+            const resultEl = document.getElementById('modem73-control-result');
+            
+            resultEl.textContent = 'Sending...';
+            try {
+                await apiCall('/system/modem73-control', { 
+                    method: 'POST', 
+                    body: JSON.stringify({ command: command }) 
+                });
+                resultEl.textContent = 'Command sent';
+                resultEl.className = 'settings-hint ok';
+            } catch (e) {
+                resultEl.textContent = 'Error: ' + e.message;
+                resultEl.className = 'settings-hint error';
             }
         });
 
+        // Update control status periodically
+        updateControlStatus();
+        setInterval(updateControlStatus, 5000); // Check every 5 seconds
+        
         // Wire up all preview inputs
         document.querySelectorAll('#modem73-settings input, #modem73-settings select, #modem73-settings textarea').forEach(el => {
             el.addEventListener('input', updateModem73Preview);
