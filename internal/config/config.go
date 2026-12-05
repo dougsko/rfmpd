@@ -33,6 +33,21 @@ type NetworkConfig struct {
 	DirewolfPort      int    `yaml:"direwolf_port" json:"direwolf_port"`
 	ReconnectInterval int    `yaml:"reconnect_interval" json:"reconnect_interval"`
 	OfflineMode       bool   `yaml:"offline_mode" json:"offline_mode"`
+	// ModemType selects which modem rfmpd uses: "direwolf" (default) or "modem73"
+	ModemType string `yaml:"modem_type" json:"modem_type,omitempty"`
+	// Modem73 settings (used when modem_type is "modem73")
+	Modem73Host        string `yaml:"modem73_host" json:"modem73_host,omitempty"`
+	Modem73Port        int    `yaml:"modem73_port" json:"modem73_port,omitempty"`                 // KISS data port (default 8001)
+	Modem73ControlPort int    `yaml:"modem73_control_port" json:"modem73_control_port,omitempty"` // Control port (default 8073)
+	Modem73LANMode     bool   `yaml:"modem73_lan_mode" json:"modem73_lan_mode,omitempty"`
+	Modem73CLIArgs     string `yaml:"modem73_cli_args" json:"modem73_cli_args,omitempty"`
+	Modem73BinaryPath  string `yaml:"modem73_binary_path" json:"modem73_binary_path,omitempty"`   // Path to the Modem73 binary (optional, defaults to discovery)
+	// Modem73 decoder selection (sent via set_config on control port)
+	Modem73ModemType   string `yaml:"modem73_modem_type" json:"modem73_modem_type,omitempty"`     // "ofdm", "robust", "mfsk", "auto"
+	Modem73RobustMode  int    `yaml:"modem73_robust_mode" json:"modem73_robust_mode,omitempty"`   // 0=off, 1=on (for robust)
+	Modem73MFSKMode    int    `yaml:"modem73_mfsk_mode" json:"modem73_mfsk_mode,omitempty"`       // MFSK mode number (e.g., 4, 8, 16, 32)
+	Modem73Modulation  string `yaml:"modem73_modulation" json:"modem73_modulation,omitempty"`     // "bpsk", "qpsk", "8psk", "16qam"
+	Modem73CodeRate    string `yaml:"modem73_code_rate" json:"modem73_code_rate,omitempty"`       // e.g., "1/2", "2/3", "3/4"
 }
 
 type ProtocolConfig struct {
@@ -69,8 +84,8 @@ type LoggingConfig struct {
 }
 
 type DirewolfConfig struct {
-	ConfigPath string `yaml:"config_path" json:"config_path"`
-	RestartOnConfigChange bool `yaml:"restart_on_config_change" json:"restart_on_config_change"`
+	ConfigPath            string `yaml:"config_path" json:"config_path"`
+	RestartOnConfigChange bool   `yaml:"restart_on_config_change" json:"restart_on_config_change"`
 }
 
 func DefaultConfig() *Config {
@@ -80,10 +95,15 @@ func DefaultConfig() *Config {
 			SSID:     0,
 		},
 		Network: NetworkConfig{
-			DirewolfHost:      "127.0.0.1",
-			DirewolfPort:      8001,
-			ReconnectInterval: 5,
-			OfflineMode:       false,
+			DirewolfHost:       "127.0.0.1",
+			DirewolfPort:       8001,
+			ReconnectInterval:  5,
+			OfflineMode:        false,
+			ModemType:          "direwolf",
+			Modem73Host:        "127.0.0.1",
+			Modem73Port:        8001,
+			Modem73ControlPort: 8073,
+			Modem73LANMode:     false,
 		},
 		Protocol: ProtocolConfig{
 			FragmentThreshold: 200,

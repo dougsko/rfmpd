@@ -37,31 +37,31 @@ const (
 
 // DirewolfManager manages the Direwolf process lifecycle.
 type DirewolfManager struct {
-	mu                  sync.Mutex
-	cmd                 *exec.Cmd
-	process             *os.Process
-	logFile             *os.File
-	logFilePath         string
-	logChannel          chan string
-	doneChan            chan struct{}
-	logPipe             *io.PipeWriter
-	restartPolicy       RestartPolicy
-	restartCount        int
-	restartDelay        time.Duration
-	restartBackoff      float64
-	restartDelayMax     time.Duration
-	lastExitCode        int
+	mu                   sync.Mutex
+	cmd                  *exec.Cmd
+	process              *os.Process
+	logFile              *os.File
+	logFilePath          string
+	logChannel           chan string
+	doneChan             chan struct{}
+	logPipe              *io.PipeWriter
+	restartPolicy        RestartPolicy
+	restartCount         int
+	restartDelay         time.Duration
+	restartBackoff       float64
+	restartDelayMax      time.Duration
+	lastExitCode         int
 	lastExitCodeObtained bool
 }
 
 // NewDirewolfManager creates a new DirewolfManager with default settings.
 func NewDirewolfManager() *DirewolfManager {
 	return &DirewolfManager{
-		logChannel:     make(chan string, 1024),
-		doneChan:       make(chan struct{}),
-		restartPolicy:  RestartNever,
-		restartDelay:   defaultRestartDelay,
-		restartBackoff: defaultRestartBackoff,
+		logChannel:      make(chan string, 1024),
+		doneChan:        make(chan struct{}),
+		restartPolicy:   RestartNever,
+		restartDelay:    defaultRestartDelay,
+		restartBackoff:  defaultRestartBackoff,
 		restartDelayMax: defaultRestartDelayMax,
 	}
 }

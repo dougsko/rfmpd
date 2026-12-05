@@ -291,3 +291,58 @@ logging:
 		t.Errorf("max_size: %d", cfg.Logging.MaxSize)
 	}
 }
+
+func TestConfig_DefaultModemType(t *testing.T) {
+	cfg := DefaultConfig()
+	if cfg.Network.ModemType != "direwolf" {
+		t.Errorf("default ModemType should be \"direwolf\", got %s", cfg.Network.ModemType)
+	}
+	if cfg.Network.Modem73Host != "127.0.0.1" {
+		t.Errorf("default Modem73Host should be 127.0.0.1, got %s", cfg.Network.Modem73Host)
+	}
+	if cfg.Network.Modem73Port != 8001 {
+		t.Errorf("default Modem73Port should be 8001, got %d", cfg.Network.Modem73Port)
+	}
+	if cfg.Network.Modem73CLIArgs != "" {
+		t.Errorf("default Modem73CLIArgs should be empty, got %q", cfg.Network.Modem73CLIArgs)
+	}
+}
+
+func TestLoadConfig_WithModem73(t *testing.T) {
+	content := `
+node:
+  callsign: "K3DEP"
+  ssid: 1
+network:
+  direwolf_host: "127.0.0.1"
+  direwolf_port: 8001
+  reconnect_interval: 5
+  offline_mode: true
+  modem_type: modem73
+  modem73_host: "127.0.0.1"
+  modem73_port: 8001
+  modem73_cli_args: "--callsign K3DEP -p 8001 --device plughw:Transceiver,0 --ptt hamlib --hamlib-model 2028 --hamlib-device /dev/ttyACM0 --headless"
+`
+	f, _ := os.CreateTemp("", "config-*.yaml")
+	f.WriteString(content)
+	f.Close()
+	defer os.Remove(f.Name())
+
+	cfg, err := Load(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Network.ModemType != "modem73" {
+		t.Errorf("expected modem_type modem73, got %s", cfg.Network.ModemType)
+	}
+	if cfg.Network.Modem73Host != "127.0.0.1" {
+		t.Errorf("expected modem73_host 127.0.0.1, got %s", cfg.Network.Modem73Host)
+	}
+	if cfg.Network.Modem73Port != 8001 {
+		t.Errorf("expected modem73_port 8001, got %d", cfg.Network.Modem73Port)
+	}
+	expectedArgs := "--callsign K3DEP -p 8001 --device plughw:Transceiver,0 --ptt hamlib --hamlib-model 2028 --hamlib-device /dev/ttyACM0 --headless"
+	if cfg.Network.Modem73CLIArgs != expectedArgs {
+		t.Errorf("expected CLI args %q, got %q", expectedArgs, cfg.Network.Modem73CLIArgs)
+	}
+}

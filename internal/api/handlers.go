@@ -412,6 +412,33 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			merged.Network.DirewolfPort = incoming.Network.DirewolfPort
 		}
 		merged.Network.OfflineMode = incoming.Network.OfflineMode
+		if incoming.Network.ModemType != "" {
+			merged.Network.ModemType = incoming.Network.ModemType
+		}
+		if incoming.Network.Modem73Host != "" {
+			merged.Network.Modem73Host = incoming.Network.Modem73Host
+		}
+		if incoming.Network.Modem73Port > 0 {
+			merged.Network.Modem73Port = incoming.Network.Modem73Port
+		}
+		if incoming.Network.Modem73CLIArgs != "" {
+			merged.Network.Modem73CLIArgs = incoming.Network.Modem73CLIArgs
+		}
+		if incoming.Network.Modem73ModemType != "" {
+			merged.Network.Modem73ModemType = incoming.Network.Modem73ModemType
+		}
+		if incoming.Network.Modem73RobustMode != 0 {
+			merged.Network.Modem73RobustMode = incoming.Network.Modem73RobustMode
+		}
+		if incoming.Network.Modem73MFSKMode != 0 {
+			merged.Network.Modem73MFSKMode = incoming.Network.Modem73MFSKMode
+		}
+		if incoming.Network.Modem73Modulation != "" {
+			merged.Network.Modem73Modulation = incoming.Network.Modem73Modulation
+		}
+		if incoming.Network.Modem73CodeRate != "" {
+			merged.Network.Modem73CodeRate = incoming.Network.Modem73CodeRate
+		}
 		if incoming.Sync.SyncInterval > 0 {
 			merged.Sync.SyncInterval = incoming.Sync.SyncInterval
 		}
@@ -517,7 +544,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "failed to get latest release"})
 		return
 	}
-	
+
 	// Compare versions
 	current := s.Version
 	if latest.Version == "" {
@@ -525,7 +552,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "invalid latest release data"})
 		return
 	}
-	
+
 	// Normalize version strings for comparison (strip 'v' prefix if present)
 	normalizeVersion := func(v string) string {
 		if len(v) > 0 && v[0] == 'v' {
@@ -533,21 +560,21 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		return v
 	}
-	
+
 	// Compare version strings (assuming semantic versioning)
 	if normalizeVersion(latest.Version) == normalizeVersion(current) {
 		writeJSON(w, 200, map[string]string{
-			"available": "false",
+			"available":      "false",
 			"latest_version": latest.Version,
 		})
 		return
 	}
-	
+
 	writeJSON(w, 200, map[string]string{
-		"available": "true",
+		"available":      "true",
 		"latest_version": latest.Version,
-		"download_url": latest.DownloadURL,
-		"notes": latest.Body,
+		"download_url":   latest.DownloadURL,
+		"notes":          latest.Body,
 	})
 }
 
