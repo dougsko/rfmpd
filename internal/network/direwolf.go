@@ -47,7 +47,7 @@ func (dc *DirewolfClient) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			dc.close()
+			dc.Close()
 			return
 		default:
 		}
@@ -64,6 +64,11 @@ func (dc *DirewolfClient) Run(ctx context.Context) {
 
 		dc.receiveLoop(ctx)
 	}
+}
+
+// Connect implements NetworkClient by delegating to the internal connect.
+func (dc *DirewolfClient) Connect(ctx context.Context) error {
+	return dc.connect(ctx)
 }
 
 func (dc *DirewolfClient) connect(ctx context.Context) error {
@@ -84,7 +89,7 @@ func (dc *DirewolfClient) connect(ctx context.Context) error {
 	return nil
 }
 
-func (dc *DirewolfClient) close() {
+func (dc *DirewolfClient) Close() {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if dc.conn != nil {
@@ -94,12 +99,21 @@ func (dc *DirewolfClient) close() {
 	dc.connected = false
 }
 
+func (dc *DirewolfClient) SetOnFrame(cb func([]byte)) {
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	dc.OnFrame = cb
+}
+
+// Compile-time interface check
+var _ NetworkClient = (*DirewolfClient)(nil)
+
 func (dc *DirewolfClient) receiveLoop(ctx context.Context) {
 	buf := make([]byte, 4096)
 	for {
 		select {
 		case <-ctx.Done():
-			dc.close()
+			dc.Close()
 			return
 		default:
 		}
@@ -118,7 +132,7 @@ func (dc *DirewolfClient) receiveLoop(ctx context.Context) {
 				continue
 			}
 			dc.logger.Warn("Direwolf connection lost", "error", err)
-			dc.close()
+			dc.Close()
 			return
 		}
 

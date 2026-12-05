@@ -27,8 +27,9 @@ type Daemon struct {
 	Config          *config.Config
 	ConfigPath      string
 	DB              *storage.Database
-	Direwolf        *network.DirewolfClient
+	NetworkClient   network.NetworkClient
 	DirewolfManager *DirewolfManager
+	Modem73Manager  *Modem73Manager
 	Timing          *gosync.Timing
 	Fragmenter      *protocol.Fragmenter
 	Logger          *slog.Logger
@@ -50,39 +51,83 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
-	direwolf := network.NewDirewolfClient(
-		cfg.Network.DirewolfHost,
-		cfg.Network.DirewolfPort,
-		cfg.Node.Callsign,
-		cfg.Node.SSID,
-		time.Duration(cfg.Network.ReconnectInterval)*time.Second,
-		logger,
-	)
+	var client network.NetworkClient
 
-	timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
+	switch cfg.Network.ModemType {
+	case "modem73":
+		host := cfg.Network.Modem73Host
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		port := cfg.Network.Modem73Port
+		if port <= 0 {
+			port = 8001
+		}
+		client = network.NewModem73Client(host, port, cfg.Node.Callsign, cfg.Node.SSID, logger)
 
-	fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
+		// Create and configure Modem73Manager
+		modem73Mgr := NewModem73Manager()
+		modem73Mgr.SetCLIArgs(cfg.Network.Modem73CLIArgs)
 
-	enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
-	if !ok {
-		return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
+		// Start the Modem73 process
+		if _, err := modem73Mgr.StartModem73(); err != nil {
+			return nil, fmt.Errorf("failed to start Modem73: %w", err)
+		}
+
+		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
+		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
+		enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
+		if !ok {
+			return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
+		}
+
+		d := &Daemon{
+			Config:         cfg,
+			DB:             db,
+			NetworkClient:  client,
+			Modem73Manager: modem73Mgr,
+			Timing:         timing,
+			Fragmenter:     fragmenter,
+			Logger:         logger,
+			txCh:           make(chan struct{}, 1),
+			startTime:      time.Now(),
+			Encoder:        enc,
+		}
+		client.SetOnFrame(d.handleReceivedFrame)
+		return d, nil
+
+	default: // "direwolf" or empty
+		direwolf := network.NewDirewolfClient(
+			cfg.Network.DirewolfHost,
+			cfg.Network.DirewolfPort,
+			cfg.Node.Callsign,
+			cfg.Node.SSID,
+			time.Duration(cfg.Network.ReconnectInterval)*time.Second,
+			logger,
+		)
+
+		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
+		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
+		enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
+		if !ok {
+			return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
+		}
+
+		d := &Daemon{
+			Config:          cfg,
+			DB:              db,
+			NetworkClient:   direwolf,
+			DirewolfManager: NewDirewolfManager(),
+			Timing:          timing,
+			Fragmenter:      fragmenter,
+			Logger:          logger,
+			txCh:            make(chan struct{}, 1),
+			startTime:       time.Now(),
+			Encoder:         enc,
+		}
+		direwolf.SetOnFrame(d.handleReceivedFrame)
+		return d, nil
 	}
-
-	d := &Daemon{
-		Config:          cfg,
-		DB:              db,
-		Direwolf:        direwolf,
-		DirewolfManager: NewDirewolfManager(),
-		Timing:          timing,
-		Fragmenter:      fragmenter,
-		Logger:          logger,
-		txCh:            make(chan struct{}, 1),
-		startTime:       time.Now(),
-		Encoder:         enc,
-	}
-
-	direwolf.OnFrame = d.handleReceivedFrame
-	return d, nil
 }
 
 func (d *Daemon) SetAPIServer(s APIBroadcaster) {
@@ -97,7 +142,7 @@ func (d *Daemon) NotifyTransmission(frameType, frameData string, delaySeconds fl
 }
 func (d *Daemon) Run(ctx context.Context) error {
 	if !d.Config.Network.OfflineMode {
-		go d.Direwolf.Run(ctx)
+		go d.NetworkClient.Run(ctx)
 	}
 
 	go d.transmissionLoop(ctx)
@@ -364,7 +409,7 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 			}
 			encoded = wrapped
 		}
-		if err := d.Direwolf.SendFrame(encoded); err != nil {
+		if err := d.NetworkClient.SendFrame(encoded); err != nil {
 			d.DB.MarkTransmissionFailed(id, 3)
 			time.Sleep(1 * time.Second)
 			continue
@@ -588,8 +633,10 @@ func (d *Daemon) GetConfig() (string, int, string) {
 func (d *Daemon) SetCallsign(callsign string, ssid int) error {
 	d.Config.Node.Callsign = strings.ToUpper(callsign)
 	d.Config.Node.SSID = ssid
-	d.Direwolf.Callsign = d.Config.Node.Callsign
-	d.Direwolf.SSID = ssid
+	if dc, ok := d.NetworkClient.(*network.DirewolfClient); ok {
+		dc.Callsign = d.Config.Node.Callsign
+		dc.SSID = d.Config.Node.SSID
+	}
 
 	savePath := d.ConfigPath
 	if savePath == "" {
@@ -646,13 +693,15 @@ func (d *Daemon) SaveConfig(cfg *config.Config) error {
 	// behavior reflect it immediately, even when no systemd restart happens
 	// (e.g. running the binary directly instead of as a service).
 	*d.Config = *cfg
-	d.Direwolf.Callsign = d.Config.Node.Callsign
-	d.Direwolf.SSID = d.Config.Node.SSID
+	if dc, ok := d.NetworkClient.(*network.DirewolfClient); ok {
+		dc.Callsign = d.Config.Node.Callsign
+		dc.SSID = d.Config.Node.SSID
+	}
 	return nil
 }
 
 func (d *Daemon) IsConnected() bool {
-	return d.Direwolf.IsConnected()
+	return d.NetworkClient.IsConnected()
 }
 
 // GetLatestRelease calls the GitHub API to get information about the latest release.

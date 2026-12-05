@@ -33,6 +33,12 @@ type NetworkConfig struct {
 	DirewolfPort      int    `yaml:"direwolf_port" json:"direwolf_port"`
 	ReconnectInterval int    `yaml:"reconnect_interval" json:"reconnect_interval"`
 	OfflineMode       bool   `yaml:"offline_mode" json:"offline_mode"`
+	// ModemType selects which modem rfmpd uses: "direwolf" (default) or "modem73"
+	ModemType      string `yaml:"modem_type" json:"modem_type,omitempty"`
+	// Modem73 settings (used when modem_type is "modem73")
+	Modem73Host      string `yaml:"modem73_host" json:"modem73_host,omitempty"`
+	Modem73Port      int    `yaml:"modem73_port" json:"modem73_port,omitempty"`
+	Modem73CLIArgs   string `yaml:"modem73_cli_args" json:"modem73_cli_args,omitempty"`
 }
 
 type ProtocolConfig struct {
@@ -84,6 +90,9 @@ func DefaultConfig() *Config {
 			DirewolfPort:      8001,
 			ReconnectInterval: 5,
 			OfflineMode:       false,
+			ModemType:         "direwolf",
+			Modem73Host:       "127.0.0.1",
+			Modem73Port:       8001,
 		},
 		Protocol: ProtocolConfig{
 			FragmentThreshold: 200,

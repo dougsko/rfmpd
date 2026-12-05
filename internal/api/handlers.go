@@ -412,6 +412,18 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			merged.Network.DirewolfPort = incoming.Network.DirewolfPort
 		}
 		merged.Network.OfflineMode = incoming.Network.OfflineMode
+		if incoming.Network.ModemType != "" {
+			merged.Network.ModemType = incoming.Network.ModemType
+		}
+		if incoming.Network.Modem73Host != "" {
+			merged.Network.Modem73Host = incoming.Network.Modem73Host
+		}
+		if incoming.Network.Modem73Port > 0 {
+			merged.Network.Modem73Port = incoming.Network.Modem73Port
+		}
+		if incoming.Network.Modem73CLIArgs != "" {
+			merged.Network.Modem73CLIArgs = incoming.Network.Modem73CLIArgs
+		}
 		if incoming.Sync.SyncInterval > 0 {
 			merged.Sync.SyncInterval = incoming.Sync.SyncInterval
 		}
@@ -577,6 +589,14 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Update installed. Service will restart."})
+}
+
+func (s *Server) handleModemTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "test not yet implemented", "note": "use /api/system/rig-probe or /api/system/audio-devices instead"})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

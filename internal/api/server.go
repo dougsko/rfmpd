@@ -168,6 +168,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/update/check", s.handleUpdateCheck)
 	s.mux.HandleFunc("/update/install", s.handleUpdateInstall)
 	s.mux.HandleFunc("/stream", s.handleStream)
+	// System information (generic, not modem-specific)
+	s.mux.HandleFunc("/system/audio-devices", s.handleSystemAudioDevices)
+	s.mux.HandleFunc("/system/serial-ports", s.handleSystemSerialPorts)
+	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
+	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
 	// Direwolf management
 	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
 	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)
