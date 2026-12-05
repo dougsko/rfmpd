@@ -1754,6 +1754,22 @@ async function dwSaveConfig() {
 
 let modemPanelWired = false;
 
+// Fallback list of common hamlib models if `rigctl` is not available.
+const fallbackRigModels = [
+    { model: "1016", name: "FT-990", mfg: "Yaesu" },
+    { model: "1020", name: "FT-817", mfg: "Yaesu" },
+    { model: "1022", name: "FT-857", mfg: "Yaesu" },
+    { model: "1023", name: "FT-897", mfg: "Yaesu" },
+    { model: "1035", name: "FT-991", mfg: "Yaesu" },
+    { model: "1036", name: "FT-891", mfg: "Yaesu" },
+    { model: "2028", name: "TS-480", mfg: "Kenwood" },
+    { model: "2029", name: "K3", mfg: "Elecraft" },
+    { model: "2031", name: "TS-590S", mfg: "Kenwood" },
+    { model: "2039", name: "TS-990S", mfg: "Kenwood" },
+    { model: "2041", name: "TS-890S", mfg: "Kenwood" },
+    { model: "2042", name: "TH-D74", mfg: "Kenwood" }
+];
+
 async function loadModemPanel() {
     const networkEl = document.getElementById('modem73-settings');
     if (!networkEl) return;
@@ -1794,7 +1810,7 @@ async function loadModemPanel() {
         }
     } catch (e) { /* ignore */ }
 
-    // Load rig models
+    // Load rig models (fallback to static list if `rigctl` is unavailable)
     try {
         const models = await apiCall('/system/rig-models');
         const sel = document.getElementById('cfg-modem73-hamlib-model');
@@ -1807,7 +1823,19 @@ async function loadModemPanel() {
                 sel.appendChild(opt);
             });
         }
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+        // Fallback: populate from static list
+        const sel = document.getElementById('cfg-modem73-hamlib-model');
+        if (sel) {
+            sel.innerHTML = '';
+            fallbackRigModels.forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = m.model;
+                opt.textContent = `${m.model} ${m.name} ${m.mfg ? '(' + m.mfg + ')' : ''}`;
+                sel.appendChild(opt);
+            });
+        }
+    }
 
     // Wire up modem controls (one-time)
     if (!modemPanelWired) {
