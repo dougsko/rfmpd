@@ -1432,6 +1432,7 @@ function renderSettingsForm(cfg) {
     app.elements.settingsBody.innerHTML = `
         <div class="settings-tabs">
             <button class="settings-tab active" data-tab="general">General</button>
+            <button class="settings-tab" data-tab="modem">Modem</button>
             <button class="settings-tab" data-tab="direwolf">Direwolf</button>
         </div>
         <div class="settings-tab-content active" id="tab-general">
@@ -1484,6 +1485,86 @@ function renderSettingsForm(cfg) {
                             <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
                         </select>
                     </label>
+                </div>
+            </div>
+        </div>
+        <div class="settings-tab-content" id="tab-modem">
+            <div class="settings-form">
+                <div class="settings-group">
+                    <h3>Modem Backend</h3>
+                    <label>Active Modem
+                        <select id="cfg-modem-type">
+                            <option value="direwolf" ${(network.modem_type || 'direwolf') === 'direwolf' ? 'selected' : ''}>Direwolf (default)</option>
+                            <option value="modem73" ${network.modem_type === 'modem73' ? 'selected' : ''}>Modem73</option>
+                        </select>
+                    </label>
+                    <p class="settings-hint">Only one modem is active at a time. Changing this requires a restart.</p>
+                </div>
+                <div id="modem73-settings" style="display:${network.modem_type === 'modem73' ? 'block' : 'none'}">
+                    <div class="settings-group">
+                        <h3>Modem73 Connection</h3>
+                        <label>Host<input type="text" id="cfg-modem73-host" value="${escapeHtml(network.modem73_host || '127.0.0.1')}"></label>
+                        <label>KISS TCP Port<input type="number" id="cfg-modem73-port" value="${network.modem73_port || 8001}" min="1" max="65535"></label>
+                    </div>
+                    <div class="settings-group">
+                        <h3>Audio Device</h3>
+                        <div class="modem73-inline">
+                            <select id="cfg-modem73-device">
+                                <option value="">Loading devices...</option>
+                            </select>
+                            <button type="button" class="btn btn-sm" id="modem73-refresh-audio" title="Refresh audio devices">↻</button>
+                        </div>
+                        <label>Or type a device manually
+                            <input type="text" id="cfg-modem73-device-manual" placeholder="plughw:0,0">
+                        </label>
+                    </div>
+                    <div class="settings-group">
+                        <h3>PTT Method</h3>
+                        <label>PTT
+                            <select id="cfg-modem73-ptt">
+                                <option value="none">None</option>
+                                <option value="rigctl" ${(network.modem73_ptt || 'none') === 'rigctl' ? 'selected' : ''}>Rigctl (remote rigctld)</option>
+                                <option value="hamlib" ${(network.modem73_ptt || 'none') === 'hamlib' ? 'selected' : ''}>Hamlib (direct serial)</option>
+                                <option value="vox">VOX</option>
+                            </select>
+                        </label>
+                        <div id="modem73-rigctl-fields" style="display:${(network.modem73_ptt || 'none') === 'rigctl' ? 'block' : 'none'}">
+                            <label>Rigctl Host<input type="text" id="cfg-modem73-rigctl-host" value="localhost"></label>
+                            <label>Rigctl Port<input type="number" id="cfg-modem73-rigctl-port" value="4532"></label>
+                            <button type="button" class="btn btn-sm" id="modem73-probe-rigctl">Test rigctl</button>
+                            <span id="modem73-probe-result" class="settings-hint"></span>
+                        </div>
+                        <div id="modem73-hamlib-fields" style="display:${(network.modem73_ptt || 'none') === 'hamlib' ? 'block' : 'none'}">
+                            <label>Hamlib Model
+                                <select id="cfg-modem73-hamlib-model">
+                                    <option value="">Loading models...</option>
+                                </select>
+                            </label>
+                            <label>Serial Device
+                                <select id="cfg-modem73-hamlib-device">
+                                    <option value="">Loading ports...</option>
+                                </select>
+                            </label>
+                            <label>Baud (0 = rig default)<input type="number" id="cfg-modem73-hamlib-baud" value="0" min="0"></label>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <h3>Options</h3>
+                        <label class="settings-checkbox"><input type="checkbox" id="cfg-modem73-headless" ${(network.modem73_headless !== false) ? 'checked' : ''}> Headless mode</label>
+                        <label>Extra raw arguments (appended verbatim)<input type="text" id="cfg-modem73-extra" placeholder="--audio-backend alsa"></label>
+                    </div>
+                    <div class="settings-group">
+                        <h3>Presets</h3>
+                        <div class="modem73-presets">
+                            <button type="button" class="btn btn-sm" id="preset-hawk">Hamlib direct (hawk)</button>
+                            <button type="button" class="btn btn-sm" id="preset-wario">Rigctl remote (wario)</button>
+                            <button type="button" class="btn btn-sm" id="preset-minimal">Minimal</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <h3>Generated command</h3>
+                        <textarea id="cfg-modem73-cli-preview" class="direwolf-config-editor" rows="3" readonly></textarea>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1541,6 +1622,9 @@ function renderSettingsForm(cfg) {
                         toggleBtn.textContent = app.state.dwLogsPaused ? 'Resume' : 'Pause';
                     });
                 }
+            }
+            if (tab.dataset.tab === 'modem') {
+                loadModemPanel();
             }
         });
     });
@@ -1665,6 +1749,208 @@ async function dwSaveConfig() {
     }
 }
 
+
+// ============ MODEM73 SETTINGS PANEL ============
+
+let modemPanelWired = false;
+
+async function loadModemPanel() {
+    const networkEl = document.getElementById('modem73-settings');
+    if (!networkEl) return;
+
+    // Load presets
+    setupPresetButtons();
+
+    // Load audio devices
+    try {
+        const devices = await apiCall('/system/audio-devices');
+        const sel = document.getElementById('cfg-modem73-device');
+        if (sel) {
+            sel.innerHTML = '';
+            (devices.devices || []).forEach(d => {
+                const opt = document.createElement('option');
+                opt.value = d.id;
+                opt.textContent = `${d.name} (${d.id})`;
+                sel.appendChild(opt);
+            });
+            sel.innerHTML += '<option value="manual">--- Enter manually ---</option>';
+        }
+    } catch (e) {
+        // Fallback: just leave empty
+    }
+
+    // Load serial ports
+    try {
+        const ports = await apiCall('/system/serial-ports');
+        const sel = document.getElementById('cfg-modem73-hamlib-device');
+        if (sel) {
+            sel.innerHTML = '';
+            (ports.ports || []).forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p.id;
+                opt.textContent = p.name;
+                sel.appendChild(opt);
+            });
+        }
+    } catch (e) { /* ignore */ }
+
+    // Load rig models
+    try {
+        const models = await apiCall('/system/rig-models');
+        const sel = document.getElementById('cfg-modem73-hamlib-model');
+        if (sel) {
+            sel.innerHTML = '';
+            (models.models || []).forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = m.model;
+                opt.textContent = `${m.model} ${m.name} ${m.mfg ? '(' + m.mfg + ')' : ''}`;
+                sel.appendChild(opt);
+            });
+        }
+    } catch (e) { /* ignore */ }
+
+    // Wire up modem controls (one-time)
+    if (!modemPanelWired) {
+        document.getElementById('cfg-modem-type').addEventListener('change', (e) => {
+            const showModem73 = e.target.value === 'modem73';
+            document.getElementById('modem73-settings').style.display = showModem73 ? 'block' : 'none';
+            updateModem73Preview();
+        });
+
+        const pttSel = document.getElementById('cfg-modem73-ptt');
+        pttSel.addEventListener('change', (e) => {
+            document.getElementById('modem73-rigctl-fields').style.display =
+                e.target.value === 'rigctl' ? 'block' : 'none';
+            document.getElementById('modem73-hamlib-fields').style.display =
+                e.target.value === 'hamlib' ? 'block' : 'none';
+            updateModem73Preview();
+        });
+
+        const audioSel = document.getElementById('cfg-modem73-device');
+        audioSel.addEventListener('change', () => {
+            const manual = document.getElementById('cfg-modem73-device-manual');
+            if (audioSel.value === 'manual') {
+                manual.disabled = false;
+                manual.focus();
+            } else {
+                manual.disabled = true;
+            }
+            updateModem73Preview();
+        });
+
+        document.getElementById('cfg-modem73-device-manual').addEventListener('input', updateModem73Preview);
+        document.getElementById('modem73-refresh-audio').addEventListener('click', loadModemPanel);
+
+        // rigctl probe
+        document.getElementById('modem73-probe-rigctl').addEventListener('click', async () => {
+            const probeResult = document.getElementById('modem73-probe-result');
+            probeResult.textContent = 'Probing...';
+            try {
+                const probe = await apiCall('/system/rig-probe');
+                probeResult.textContent = probe.reachable
+                    ? `Rigctl reachable on ports: ${probe.ports.join(', ')}`
+                    : 'Rigctl not reachable';
+                probeResult.className = probe.reachable ? 'settings-hint ok' : 'settings-hint error';
+            } catch (e) {
+                probeResult.textContent = 'Probe failed: ' + e.message;
+                probeResult.className = 'settings-hint error';
+            }
+        });
+
+        // Wire up all preview inputs
+        document.querySelectorAll('#modem73-settings input, #modem73-settings select, #modem73-settings textarea').forEach(el => {
+            el.addEventListener('input', updateModem73Preview);
+            el.addEventListener('change', updateModem73Preview);
+        });
+
+        modemPanelWired = true;
+    }
+
+    updateModem73Preview();
+}
+
+function setupPresetButtons() {
+    const hawkBtn = document.getElementById('preset-hawk');
+    const warioBtn = document.getElementById('preset-wario');
+    const minimalBtn = document.getElementById('preset-minimal');
+
+    if (hawkBtn) hawkBtn.onclick = () => {
+        document.getElementById('cfg-modem73-host').value = '127.0.0.1';
+        document.getElementById('cfg-modem73-port').value = '8001';
+        document.getElementById('cfg-modem73-ptt').value = 'hamlib';
+        document.getElementById('cfg-modem73-device-manual').value = 'plughw:Transceiver,0';
+        document.getElementById('cfg-modem73-hamlib-model').value = '2028';
+        document.getElementById('cfg-modem73-hamlib-device').value = 'ttyACM0';
+        document.getElementById('cfg-modem73-hamlib-baud').value = '0';
+        document.getElementById('cfg-modem73-headless').checked = true;
+        updateModem73Preview();
+    };
+
+    if (warioBtn) warioBtn.onclick = () => {
+        document.getElementById('cfg-modem73-host').value = '127.0.0.1';
+        document.getElementById('cfg-modem73-port').value = '8001';
+        document.getElementById('cfg-modem73-ptt').value = 'rigctl';
+        document.getElementById('cfg-modem73-rigctl-host').value = 'localhost';
+        document.getElementById('cfg-modem73-rigctl-port').value = '4533';
+        document.getElementById('cfg-modem73-device-manual').value = 'plughw:0,0';
+        document.getElementById('cfg-modem73-headless').checked = true;
+        updateModem73Preview();
+    };
+
+    if (minimalBtn) minimalBtn.onclick = () => {
+        document.getElementById('cfg-modem73-port').value = '8001';
+        document.getElementById('cfg-modem73-device-manual').value = '';
+        document.getElementById('cfg-modem73-extra').value = '';
+        document.getElementById('cfg-modem73-headless').checked = true;
+        updateModem73Preview();
+    };
+}
+
+function updateModem73Preview() {
+    const modemType = document.getElementById('cfg-modem-type').value;
+    const previewEl = document.getElementById('cfg-modem73-cli-preview');
+    if (!previewEl) return;
+
+    if (modemType !== 'modem73') {
+        previewEl.value = '(Direwolf active — no modem73 command)';
+        return;
+    }
+
+    const callsign = document.getElementById('cfg-callsign').value || 'K3DEP';
+    const port = document.getElementById('cfg-modem73-port').value || '8001';
+    const deviceManual = document.getElementById('cfg-modem73-device-manual');
+    const deviceSel = document.getElementById('cfg-modem73-device');
+    const device = (deviceManual.disabled ? deviceSel.value : deviceManual.value) || '';
+    const pttSel = document.getElementById('cfg-modem73-ptt').value;
+    const headless = document.getElementById('cfg-modem73-headless').checked ? '--headless' : '';
+    const extra = document.getElementById('cfg-modem73-extra').value.trim();
+
+    let parts = [`~/bin/modem73-amd64`];
+
+    parts.push(`--callsign ${callsign}`);
+    parts.push(`-p ${port}`);
+
+    if (device) parts.push(`--device ${device}`);
+
+    if (pttSel === 'rigctl') {
+        const rigHost = document.getElementById('cfg-modem73-rigctl-host').value || 'localhost';
+        const rigPort = document.getElementById('cfg-modem73-rigctl-port').value || '4532';
+        parts.push(`--rigctl ${rigHost}:${rigPort}`);
+    } else if (pttSel === 'hamlib') {
+        const model = document.getElementById('cfg-modem73-hamlib-model').value;
+        const dev = document.getElementById('cfg-modem73-hamlib-device').value;
+        const baud = document.getElementById('cfg-modem73-hamlib-baud').value || '0';
+        if (model) parts.push(`--ptt hamlib --hamlib-model ${model}`);
+        if (dev) parts.push(`--hamlib-device ${dev}`);
+        if (baud && baud !== '0') parts.push(`--hamlib-baud ${baud}`);
+    }
+
+    if (headless) parts.push(headless);
+    if (extra) parts.push(extra);
+
+    previewEl.value = parts.join(' ');
+}
+
 async function saveSettings() {
     const cfg = {
         node: {
@@ -1673,7 +1959,11 @@ async function saveSettings() {
         },
         network: {
             direwolf_host: document.getElementById('cfg-dw-host').value.trim(),
-            direwolf_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001
+            direwolf_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001,
+            modem_type: (document.getElementById('cfg-modem-type') || {}).value || 'direwolf',
+            modem73_host: (document.getElementById('cfg-modem73-host') || {}).value || '127.0.0.1',
+            modem73_port: parseInt((document.getElementById('cfg-modem73-port') || {}).value) || 8001,
+            modem73_cli_args: (document.getElementById('cfg-modem73-cli-preview') || {}).value || ''
         },
         sync: {
             sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
