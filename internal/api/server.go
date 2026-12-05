@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/dougsko/rfmpd/internal/network"
 	"github.com/gorilla/websocket"
 )
 
@@ -51,7 +52,8 @@ type DaemonInterface interface {
 	UpdateToLatestRelease() error
 	// Modem73 management
 	Modem73Status() (bool, int) // Returns if control connection is established and control port number
-	SendModem73Command(cmd string) error // Sends a control command to Modem73
+	SendModem73Command(cmd network.Modem73ControlCommand) error // Sends a control command to Modem73
+	Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) // Sends a control command and returns the raw JSON response
 }
 
 // ReleaseInfo holds info about a GitHub release.
@@ -177,6 +179,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
 	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
 	s.mux.HandleFunc("/system/modem73-status", s.handleSystemModem73Status)
+	s.mux.HandleFunc("/system/modem73-config", s.handleSystemModem73Config)
 	s.mux.HandleFunc("/system/modem73-control", s.handleSystemModem73Control)
 	// Direwolf management
 	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)

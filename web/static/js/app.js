@@ -1505,7 +1505,7 @@ function renderSettingsForm(cfg) {
                         <h3>Modem73 Connection</h3>
                         <label>Host<input type="text" id="cfg-modem73-host" value="${escapeHtml(network.modem73_host || '127.0.0.1')}"></label>
                         <label>KISS TCP Port<input type="number" id="cfg-modem73-port" value="${network.modem73_port || 8001}" min="1" max="65535"></label>
-                        <label>Control Port<input type="number" id="cfg-modem73-control-port" value="${network.modem73_control_port || 8002}" min="1" max="65535"></label>
+                        <label>Control Port<input type="number" id="cfg-modem73-control-port" value="${network.modem73_control_port || 8073}" min="1" max="65535"></label>
                         <label class="settings-checkbox"><input type="checkbox" id="cfg-modem73-lan-mode" ${network.modem73_lan_mode ? 'checked' : ''}> LAN Mode (bind 0.0.0.0)</label>
                         <div class="settings-group">
                             <h4>Control Status</h3>
@@ -1949,6 +1949,37 @@ async function loadModemPanel() {
         });
 
         modemPanelWired = true;
+
+    // Update control status periodically
+    updateControlStatus();
+    setInterval(updateControlStatus, 5000);  // Check every 5 seconds
+
+    // Send command to Modem73
+    document.getElementById("modem73-send-command").addEventListener("click", async () => {
+        const input = document.getElementById("modem73-command-input");
+        const command = input.value.trim();
+        if (!command) return;
+        const resultEl = document.getElementById("modem73-control-result");
+        resultEl.textContent = "Sending...";
+        try {
+            await apiCall("/system/modem73-control", {
+                method: "POST",
+                body: JSON.stringify({ command: command })
+            });
+            resultEl.textContent = "Command sent";
+            resultEl.className = "settings-hint ok";
+        } catch (e) {
+            resultEl.textContent = "Error: " + e.message;
+            resultEl.className = "settings-hint error";
+        }
+    });
+
+    // Wire up all preview inputs
+    document.querySelectorAll("#modem73-settings input, #modem73-settings select, #modem73-settings textarea").forEach(el => {
+        el.addEventListener("input", updateModem73Preview);
+        el.addEventListener("change", updateModem73Preview);
+    });
+
     }
 
     updateModem73Preview();
@@ -1991,6 +2022,22 @@ function setupPresetButtons() {
     };
 }
 
+
+async function updateControlStatus() {
+    try {
+        const status = await apiCall("/system/modem73-status");
+        const statusEl = document.getElementById("modem73-control-status");
+        if (!statusEl) return;
+        statusEl.className = statusEl.dataset.status + " " + 
+            (status.control_connected ? "connected" : "disconnected");
+        statusEl.textContent = status.control_connected
+            ? "✅ Connected" : "❌ Disconnected";
+        statusEl.dataset.status = status.control_connected ? "connected" : "disconnected";
+    } catch (e) {
+        console.error("Failed to update control status:", e);
+    }
+}
+
 function updateModem73Preview() {
     const modemType = document.getElementById('cfg-modem-type').value;
     const previewEl = document.getElementById('cfg-modem73-cli-preview');
@@ -2003,7 +2050,7 @@ function updateModem73Preview() {
 
     const callsign = document.getElementById('cfg-callsign').value || 'K3DEP';
     const port = document.getElementById('cfg-modem73-port').value || '8001';
-    const controlPort = document.getElementById('cfg-modem73-control-port').value || '8002';
+    const controlPort = document.getElementById('cfg-modem73-control-port').value || '8073';
     const deviceManual = document.getElementById('cfg-modem73-device-manual');
     const deviceSel = document.getElementById('cfg-modem73-device');
     const device = (deviceManual.disabled ? deviceSel.value : deviceManual.value) || '';
@@ -2053,7 +2100,7 @@ async function saveSettings() {
             modem_type: (document.getElementById('cfg-modem-type') || {}).value || 'direwolf',
             modem73_host: (document.getElementById('cfg-modem73-host') || {}).value || '127.0.0.1',
             modem73_port: parseInt((document.getElementById('cfg-modem73-port') || {}).value) || 8001,
-            modem73_control_port: parseInt((document.getElementById('cfg-modem73-control-port') || {}).value) || 8002,
+            modem73_control_port: parseInt((document.getElementById('cfg-modem73-control-port') || {}).value) || 8073,
             modem73_lan_mode: document.getElementById('cfg-modem73-lan-mode')?.checked || false,
             modem73_cli_args: (document.getElementById('cfg-modem73-cli-preview') || {}).value || ''
         },

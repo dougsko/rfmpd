@@ -36,11 +36,11 @@ type NetworkConfig struct {
 	// ModemType selects which modem rfmpd uses: "direwolf" (default) or "modem73"
 	ModemType      string `yaml:"modem_type" json:"modem_type,omitempty"`
 	// Modem73 settings (used when modem_type is "modem73")
-	Modem73Host      string `yaml:"modem73_host" json:"modem73_host,omitempty"`
-	Modem73Port      int    `yaml:"modem73_port" json:"modem73_port,omitempty"`
-	Modem73ControlPort int   `yaml:"modem73_control_port" json:"modem73_control_port,omitempty"`
-	Modem73LANMode   bool    `yaml:"modem73_lan_mode" json:"modem73_lan_mode,omitempty"`
-	Modem73CLIArgs   string `yaml:"modem73_cli_args" json:"modem73_cli_args,omitempty"`
+	Modem73Host        string `yaml:"modem73_host" json:"modem73_host,omitempty"`
+	Modem73Port        int    `yaml:"modem73_port" json:"modem73_port,omitempty"`       // KISS data port (default 8001)
+	Modem73ControlPort int    `yaml:"modem73_control_port" json:"modem73_control_port,omitempty"` // Control port (default 8073)
+	Modem73LANMode     bool   `yaml:"modem73_lan_mode" json:"modem73_lan_mode,omitempty"`
+	Modem73CLIArgs     string `yaml:"modem73_cli_args" json:"modem73_cli_args,omitempty"`
 }
 
 type ProtocolConfig struct {
@@ -95,7 +95,7 @@ func DefaultConfig() *Config {
 			ModemType:         "direwolf",
 			Modem73Host:        "127.0.0.1",
 			Modem73Port:        8001,
-			Modem73ControlPort: 8002,
+			Modem73ControlPort: 8073,
 			Modem73LANMode:     false,
 		},
 		Protocol: ProtocolConfig{

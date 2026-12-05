@@ -1009,8 +1009,20 @@ func (d *Daemon) Modem73Status() (bool, int) {
 	return false, 0
 }
 
+// Modem73ControlRequest sends a control command and returns the raw JSON response.
+func (d *Daemon) Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) {
+	mc, ok := d.NetworkClient.(*network.Modem73Client)
+	if !ok {
+		return nil, fmt.Errorf("modem73 client not active")
+	}
+	if !mc.IsControlConnected() {
+		return nil, fmt.Errorf("control port not connected")
+	}
+	return mc.ControlRequest(cmd, timeout)
+}
+
 // SendModem73Command sends a raw command to the Modem73 control port.
-func (d *Daemon) SendModem73Command(cmd string) error {
+func (d *Daemon) SendModem73Command(cmd network.Modem73ControlCommand) error {
 	mc, ok := d.NetworkClient.(*network.Modem73Client)
 	if !ok {
 		return fmt.Errorf("modem73 client not active")
@@ -1018,7 +1030,7 @@ func (d *Daemon) SendModem73Command(cmd string) error {
 	if !mc.IsControlConnected() {
 		return fmt.Errorf("control port not connected")
 	}
-	return mc.ControlSendCommand([]byte(cmd))
+	return mc.ControlSendCommand(&cmd)
 }
 
 func (d *Daemon) unwrapPayload(info []byte) []byte {

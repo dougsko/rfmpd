@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/dougsko/rfmpd/internal/network"
 )
 
 // systemAudioDevice represents a discovered audio device.
@@ -170,6 +172,79 @@ func (s *Server) handleSystemRigProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
+
+// handleSystemModem73Status returns Modem73 connection status.
+
+
+
+// handleSystemModem73Status returns Modem73 connection status.
+func (s *Server) handleSystemModem73Status(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+
+	// Get status from daemon
+	connected, _ := s.daemon.Modem73Status()
+
+	// Return status information
+	writeJSON(w, 200, map[string]interface{}{
+		"kiss_port":       8001,
+		"control_port":    8073,
+		"kiss_connected":  false,
+		"control_connected": connected,
+	})
+}
+
+// handleSystemModem73Config returns Modem73 configuration info.
+func (s *Server) handleSystemModem73Config(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+
+	// Return config information
+	writeJSON(w, 200, map[string]interface{}{
+		"control_port": 8073,
+	})
+}
+
+// handleSystemModem73Control sends a command to Modem73 via the control port.
+func (s *Server) handleSystemModem73Control(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+
+	// Parse command from body
+	var cmdJSON map[string]interface{}
+	if err := json.NewDecoder(r.Body).Decode(&cmdJSON); err != nil {
+		writeJSON(w, 400, map[string]string{"detail": "invalid request body"})
+		return
+	}
+	
+	var cmd network.Modem73ControlCommand
+	if cmdJSON["cmd"] != nil {
+		cmd.Cmd = cmdJSON["cmd"].(string)
+	}
+	
+	connConnected, connPort := s.daemon.Modem73Status()
+	if !connConnected {
+		writeJSON(w, 400, map[string]string{"detail": "control port not connected"})
+		return
+	}
+	
+	if err := s.daemon.SendModem73Command(cmd); err != nil {
+		writeJSON(w, 500, map[string]string{"detail": "failed to send control command: " + err.Error()})
+		return
+	}
+	
+	writeJSON(w, 200, map[string]interface{}{
+		"status":       "sent",
+		"control_port": connPort,
+	})
+}
+
 func atoi(s string) (int, bool) {
 	if s == "" {
 		return 0, false
@@ -196,55 +271,3 @@ func itoa(n int) string {
 	return string(s)
 }
 
-// handleSystemModem73Status returns Modem73 connection status.
-func (s *Server) handleSystemModem73Status(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-
-	daemonCfg := s.daemon.GetFullConfig()
-	writeJSON(w, 200, map[string]interface{}{
-		"kiss_port":      daemonCfg.Network.Modem73Port,
-		"control_port":   daemonCfg.Network.Modem73ControlPort,
-		"lan_mode":       daemonCfg.Network.Modem73LANMode,
-	})
-}
-
-// handleSystemModem73Control sends a control command to Modem73 via the control port.
-func (s *Server) handleSystemModem73Control(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-
-	var body struct {
-		Command string `json:"command"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, 400, map[string]string{"detail": "invalid request body"})
-		return
-	}
-
-	if body.Command == "" {
-		writeJSON(w, 400, map[string]string{"detail": "command is required"})
-		return
-	}
-
-	controlConnected, controlPort := s.daemon.Modem73Status()
-	if !controlConnected {
-		writeJSON(w, 400, map[string]string{"detail": "control port not connected"})
-		return
-	}
-
-	if err := s.daemon.SendModem73Command(body.Command); err != nil {
-		writeJSON(w, 500, map[string]string{"detail": "failed to send control command: " + err.Error()})
-		return
-	}
-
-	writeJSON(w, 200, map[string]interface{}{
-		"status": "sent",
-		"command": body.Command,
-		"control_port": controlPort,
-	})
-}
