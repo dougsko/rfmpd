@@ -68,7 +68,7 @@ func TestDirewolfClient_ConnectAndDisconnect(t *testing.T) {
 		t.Error("expected connected after connect")
 	}
 
-	dc.close()
+	dc.Close()
 	if dc.IsConnected() {
 		t.Error("expected disconnected after close")
 	}

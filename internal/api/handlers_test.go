@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/dougsko/rfmpd/internal/network"
 	"github.com/gorilla/websocket"
 )
 
@@ -122,6 +123,18 @@ func (m *mockDaemon) GetLatestRelease() *ReleaseInfo {
 
 func (m *mockDaemon) UpdateToLatestRelease() error {
 	return nil
+}
+
+func (m *mockDaemon) Modem73Status() (bool, int) {
+	return false, 0
+}
+
+func (m *mockDaemon) SendModem73Command(cmd network.Modem73ControlCommand) error {
+	return nil
+}
+
+func (m *mockDaemon) Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) {
+	return nil, nil
 }
 
 type mockDB struct {
