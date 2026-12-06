@@ -14,9 +14,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// ModemConfig mirrors config.ModemConfig for API interface.
-type ModemConfig = config.ModemConfig
-
 type Server struct {
 	mux         *http.ServeMux
 	daemon      DaemonInterface
@@ -39,18 +36,6 @@ type DaemonInterface interface {
 	SetPayloadEncoding(name string) error
 	GetDB() interface{}
 	IsConnected() bool
-	// Modem management (unified for Direwolf and Modem73)
-	ModemStatus() map[string]interface{}
-	ModemConfig() (ModemConfig, error)
-	ModemStart() error
-	ModemStop() error
-	ModemRestart() error
-	ModemLogChannel() <-chan string
-	// Direwolf config management (backward compat)
-	DirewolfConfig() (string, string, error)
-	DirewolfValidateConfig(configPath string) error
-	DirewolfValidateConfigContent(content string) error
-	DirewolfWriteConfig(configPath string, content string) error
 	// Update management
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
@@ -178,20 +163,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/system/serial-ports", s.handleSystemSerialPorts)
 	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
 	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
-	// Modem management (unified)
-	s.mux.HandleFunc("/modem/status", s.handleModemStatus)
-	s.mux.HandleFunc("/modem/config", s.handleModemConfig)
-	s.mux.HandleFunc("/modem/start", s.handleModemStart)
-	s.mux.HandleFunc("/modem/stop", s.handleModemStop)
-	s.mux.HandleFunc("/modem/restart", s.handleModemRestart)
-	s.mux.HandleFunc("/modem/logs", s.handleModemLogs)
-	// Direwolf management (backward compat)
-	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
-	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)
-	s.mux.HandleFunc("/direwolf/start", s.handleDirewolfStart)
-	s.mux.HandleFunc("/direwolf/stop", s.handleDirewolfStop)
-	s.mux.HandleFunc("/direwolf/restart", s.handleDirewolfRestart)
-	s.mux.HandleFunc("/direwolf/logs", s.handleDirewolfLogs)
+	// KISS connection settings
+	s.mux.HandleFunc("/kiss/config", s.handleKissConfig)
 }
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {

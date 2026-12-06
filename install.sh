@@ -1,10 +1,10 @@
 #!/bin/bash
-# rfmpd Installation Script (Separated Architecture)
+# rfmpd Installation Script (KISS Client Architecture)
 # Usage: curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #    or: wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #
-# Installs rfmpd binary directly and manages Direwolf as a separate host process.
-# No containers, no packages - just a single binary.
+# Installs rfmpd binary. rfmpd connects to a KISS TCP endpoint (Direwolf, Modem73,
+# KissTNC, Soundmodem, etc.) managed externally via systemd, Docker, or manual.
 
 set -euo pipefail
 
@@ -44,39 +44,6 @@ detect_os() {
   log_info "Detected OS: $OS_NAME ($OS_ID $OS_VERSION)"
 }
 
-detect_package_manager() {
-  if command -v apt-get >/dev/null 2>&1; then
-    PKG_MGR="apt"
-    PKG_INSTALL="apt-get update && apt-get install -y"
-    PKG_DIREWOLF="direwolf"
-  elif command -v apk >/dev/null 2>&1; then
-    PKG_MGR="apk"
-    PKG_INSTALL="apk add"
-    PKG_DIREWOLF="direwolf"
-  elif command -v dnf >/dev/null 2>&1; then
-    PKG_MGR="dnf"
-    PKG_INSTALL="dnf install -y"
-    PKG_DIREWOLF="direwolf"
-  elif command -v yum >/dev/null 2>&1; then
-    PKG_MGR="yum"
-    PKG_INSTALL="yum install -y"
-    PKG_DIREWOLF="direwolf"
-  elif command -v pacman >/dev/null 2>&1; then
-    PKG_MGR="pacman"
-    PKG_INSTALL="pacman -S --noconfirm"
-    PKG_DIREWOLF="direwolf"
-  else
-    PKG_MGR="unknown"
-    PKG_INSTALL=""
-    PKG_DIREWOLF="direwolf"
-  fi
-  if [[ "$PKG_MGR" != "unknown" ]]; then
-    log_info "Package manager: $PKG_MGR"
-  else
-    log_warn "Could not detect package manager. You'll need to install Direwolf manually."
-  fi
-}
-
 # ---------- mode & paths ----------
 IS_ROOT=false
 [[ $EUID -eq 0 ]] && IS_ROOT=true
@@ -98,11 +65,6 @@ if [[ "$IS_ROOT" == "true" ]]; then
   SYSTEMD_USER_DIR=""  # not used for system services
   RFMPD_USER="rfmpd"
 fi
-
-# ---------- state ----------
-AUDIO_CARD=""
-AUDIO_DEVICE=""
-PKG_MGR=""
 
 # ---------- download from GitHub Releases ----------
 download_github_release() {
@@ -137,7 +99,6 @@ download_github_release() {
   tar -xzf "$tmp/rfmpd.tar.gz" -C "$tmp"
   local ok=1
   # Release archives use arch-suffixed names (e.g. rfmpd-arm64)
-  # Install rfmpd binary (release archives use arch-suffixed names)
   if [[ -f "$tmp/rfmpd-${platform}" ]]; then
     install -m 0755 "$tmp/rfmpd-${platform}" "$BIN_DIR/rfmpd"
     log_success "Installed rfmpd to $BIN_DIR/rfmpd"
@@ -145,7 +106,6 @@ download_github_release() {
     log_error "rfmpd binary not found in release archive"
     ok=0
   fi
-  # Install rfmp-display binary (release archives use arch-suffixed names)
   if [[ -f "$tmp/rfmp-display-${platform}" ]]; then
     install -m 0755 "$tmp/rfmp-display-${platform}" "$BIN_DIR/rfmp-display"
     log_success "Installed rfmp-display to $BIN_DIR/rfmp-display"
@@ -167,77 +127,6 @@ require_go() {
   return 0
 }
 
-detect_audio() {
-  if ! command -v arecord >/dev/null 2>&1; then
-    log_warn "arecord not found (alsa-utils); skipping audio detection."
-    return 1
-  fi
-  local out
-  out=$(arecord -l 2>/dev/null | grep -E '^card [0-9]+:' || true)
-  [[ -z "$out" ]] && { log_warn "arecord reported no capture devices."; return 1; }
-  echo
-  log_info "Audio capture devices:"
-  echo "$out" | nl -ba
-  echo
-  local n choice
-  n=$(echo "$out" | grep -cE '^card [0-9]+:')
-  ask "Select device (1-$n) or Enter to skip: " choice ""
-  [[ -z "$choice" ]] && { log_info "Skipping audio selection."; return 1; }
-  if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= n )); then
-    local line card dev
-    line=$(echo "$out" | grep -E '^card [0-9]+:' | sed -n "${choice}p")
-    card=$(echo "$line" | sed -n 's/.*card \([0-9]\+\):.*/\1/p')
-    dev=$(echo "$line" | sed -n 's/.*device \([0-9]\+\):.*/\1/p')
-    if [[ -n "$card" && -n "$dev" ]]; then
-      AUDIO_CARD="$card"; AUDIO_DEVICE="$dev"
-      log_success "Selected audio: card $AUDIO_CARD, device $AUDIO_DEVICE"
-      return 0
-    fi
-  fi
-  log_error "Invalid selection."; return 1
-}
-
-check_direwolf() {
-  if command -v direwolf >/dev/null 2>&1; then
-    log_success "Direwolf found: $(direwolf -v 2>&1 | head -1)"
-    return 0
-  fi
-  log_warn "Direwolf not found in PATH."
-  return 1
-}
-
-prompt_direwolf_install() {
-  check_direwolf && return 0
-  echo
-  log_info "Direwolf is required for radio operation."
-  if [[ "$PKG_MGR" != "unknown" ]]; then
-    ask "Install Direwolf now via $PKG_MGR? (Y/n): " yn "Y"
-    if [[ "$yn" =~ ^[Yy]$ ]]; then
-      log_info "Installing Direwolf..."
-      if [[ "$IS_ROOT" == "true" ]]; then
-        eval "$PKG_INSTALL $PKG_DIREWOLF"
-      else
-        eval "sudo $PKG_INSTALL $PKG_DIREWOLF"
-      fi
-      if check_direwolf; then
-        log_success "Direwolf installed successfully."
-        return 0
-      else
-        log_error "Direwolf installation failed."
-        return 1
-      fi
-    fi
-  else
-    log_info "Please install Direwolf manually (e.g., 'apt install direwolf' or 'apk add direwolf')."
-  fi
-  return 1
-}
-
-# ---------- device groups ----------
-# Adds the invoking (or target) user to the groups needed to access serial
-# ports (dialout/tty) and audio devices (audio), so Direwolf can open
-# /dev/ttyACM0 for PTT and ALSA capture cards without "Permission denied".
-# Prints a warning if group membership changed and the user must re-login.
 ensure_device_groups() {
   local target_user="${1:-$USER}"
   local groups=()
@@ -246,7 +135,7 @@ ensure_device_groups() {
   if ls /dev/ttyACM* /dev/ttyUSB* >/dev/null 2>&1; then
     groups+=(dialout tty)
   fi
-  # Audio capture for the modem (arecord)
+  # Audio capture for modem (arecord)
   if command -v arecord >/dev/null 2>&1; then
     groups+=(audio)
   fi
@@ -282,7 +171,7 @@ ensure_device_groups() {
       log_success "Added '$target_user' to groups: ${missing[*]}"
       log_warn "Log out and back in (or run 'newgrp ${missing[0]}') for group changes to take effect."
     else
-      log_warn "Skipped. Direwolf may fail to open serial/audio devices (Permission denied)."
+      log_warn "Skipped. Modem may fail to open serial/audio devices (Permission denied)."
     fi
   else
     log_warn "Cannot modify groups without sudo. Ask your admin to run:"
@@ -343,70 +232,6 @@ install_rfmpd_binary() {
   log_success "Installed rfmpd to $BIN_DIR/rfmpd"
 }
 
-# Install Modem73 binary (optional). The Modem73 binary is published in the
-# dougsko/modem73-image repo. Set MODEM73_IMAGE_REPO (e.g. "dougsko/modem73-image")
-# to enable this step; otherwise it is skipped.
-install_modem73_binary() {
-  if [[ -z "${MODEM73_IMAGE_REPO:-}" ]]; then
-    log_info "Modem73 binary install skipped (MODEM73_IMAGE_REPO not set)."
-    return 0
-  fi
-  echo
-  ask "Install the optional Modem73 modem binary from ${MODEM73_IMAGE_REPO}? (y/N): " yn "N"
-  [[ "$yn" != "y" && "$yn" != "Y" ]] && { log_info "Skipping Modem73 binary."; return 0; }
-
-  local arch platform
-  arch="$(uname -m)"
-  case "$arch" in
-    x86_64|amd64)  platform="amd64" ;;
-    aarch64|arm64) platform="arm64" ;;
-    armv7l|armv6l) platform="armv7" ;;
-    *) log_error "Unsupported architecture for Modem73: $arch"; return 1 ;;
-  esac
-
-  local tmp; tmp="$(mktemp -d)"
-  local installed=0
-
-  # Try a release asset first, then fall back to a raw binary on the main branch.
-  local tag=""
-  tag=$(curl -fsSL "https://api.github.com/repos/${MODEM73_IMAGE_REPO}/releases/latest" 2>/dev/null \
-    | python3 -c "import sys,json; print(json.load(sys.stdin).get('tag_name',''))" 2>/dev/null || true)
-
-  local urls=()
-  if [[ -n "$tag" ]]; then
-    urls+=("https://github.com/${MODEM73_IMAGE_REPO}/releases/download/${tag}/modem73-${platform}")
-  fi
-  urls+=("https://raw.githubusercontent.com/${MODEM73_IMAGE_REPO}/main/bin/modem73-${platform}")
-
-  local url
-  for url in "${urls[@]}"; do
-    log_info "Trying $url"
-    if curl -fsSL "$url" -o "$tmp/modem73" 2>/dev/null && [[ -s "$tmp/modem73" ]]; then
-      if install -m 0755 "$tmp/modem73" "$BIN_DIR/modem73"; then
-        installed=1
-        break
-      fi
-    fi
-  done
-
-  rm -rf "$tmp"
-
-  if [[ $installed -eq 1 ]]; then
-    log_success "Installed Modem73 binary to $BIN_DIR/modem73"
-    # Point rfmpd at the installed binary when we can.
-    if [[ -f "$CONFIG_DIR/config.yaml" ]]; then
-      if ! grep -q "modem73_binary_path" "$CONFIG_DIR/config.yaml"; then
-        sed -i "/^network:/a\\  modem73_binary_path: \"$BIN_DIR/modem73\"" "$CONFIG_DIR/config.yaml" 2>/dev/null || true
-      fi
-    fi
-    return 0
-  fi
-
-  log_warn "Could not install the Modem73 binary automatically."
-  log_info "You can install it manually and set network.modem73_binary_path in the config."
-  return 1
-}
-
 write_rfmpd_config() {
   local cfg="$CONFIG_DIR/config.yaml"
   if [[ -f "$cfg" ]]; then
@@ -415,6 +240,8 @@ write_rfmpd_config() {
     [[ "$ow" != "y" && "$ow" != "Y" ]] && return 0
   fi
   ask "Callsign (default N0CALL): " CALLSIGN "N0CALL"
+  ask "KISS host (default 127.0.0.1): " KISS_HOST "127.0.0.1"
+  ask "KISS port (default 8001): " KISS_PORT "8001"
   cat > "$cfg" <<EOF
 # RFMP Daemon Configuration (generated by install.sh)
 
@@ -423,8 +250,8 @@ node:
   ssid: 0
 
 network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: 8001
+  kiss_host: "${KISS_HOST:-127.0.0.1}"
+  kiss_port: ${KISS_PORT:-8001}
   reconnect_interval: 5
   offline_mode: false
 
@@ -455,56 +282,11 @@ logging:
   file: "$LOG_DIR/rfmpd.log"
   max_size: 10485760
   backup_count: 5
-
-direwolf:
-  config_path: ""
-  restart_on_config_change: true
 EOF
   if [[ "$IS_ROOT" == "true" ]]; then
     chown "$RFMPD_USER:$RFMPD_USER" "$cfg" 2>/dev/null || true
   fi
   log_success "Wrote $cfg"
-}
-
-find_or_create_direwolf_config() {
-  local candidates=(
-    "$HOME/direwolf-7300.conf"
-    "$HOME/direwolf.conf"
-    "$HOME/.config/direwolf.conf"
-    "$HOME/config/direwolf.conf"
-    "$HOME/config/direwolf/direwolf.conf"
-  )
-  local c
-  for c in "${candidates[@]}"; do
-    [[ -f "$c" ]] && { log_info "Using direwolf config: $c"; echo "$c"; return 0; }
-  done
-  local target="$HOME/direwolf.conf"
-  cat > "$target" <<'EOF'
-# Direwolf configuration (generated by install.sh) -- edit for your radio.
-
-# Sound card (ALSA). Example: ADEVICE=plughw:2,0
-# ADEVICE=plughw:2,0
-
-# KISS TCP server (rfmpd connects here).
-KISSPORT=8001
-
-# Modem baud rate.
-MODEM=1200
-
-# Callsign.
-MYCALL=N0CALL
-
-# PTT via Hamlib/wfview on localhost:4533.
-# PTT=...
-
-# Forward error correction.
-FX25TX
-EOF
-  if [[ -n "$AUDIO_CARD" && -n "$AUDIO_DEVICE" ]]; then
-    sed -i "s|^# ADEVICE=plughw:2,0|ADEVICE=plughw:$AUDIO_CARD,$AUDIO_DEVICE|" "$target"
-  fi
-  log_success "Created direwolf config: $target"
-  echo "$target"
 }
 
 install_systemd_service() {
@@ -580,11 +362,10 @@ main() {
   echo
   echo "=============================================================="
   echo "           RFMP Daemon (rfmpd) Installation"
-  echo "         (Separated Architecture - No Containers)"
+  echo "         (KISS Client - Modem Managed Externally)"
   echo "=============================================================="
   echo
   detect_os
-  detect_package_manager
   echo
   if [[ "$IS_ROOT" == "true" ]]; then
     log_info "Mode: system (root)."
@@ -592,40 +373,28 @@ main() {
     log_info "Mode: user-local (as '$USER')."
   fi
 
-  # 1. Check/install Direwolf
-  log_info "Step 1/6: Checking for Direwolf..."
-  prompt_direwolf_install || true
-  echo
-
-  # 2. Audio device
-  log_info "Step 2/6: Audio device detection..."
-  detect_audio || true
-  echo
-
-  # 3. User & directories
-  log_info "Step 3/6: Setting up user and directories..."
+  # 1. Device groups
+  log_info "Step 1/5: Device group setup..."
   ensure_user
+  echo
+
+  # 2. Directories
+  log_info "Step 2/5: Creating directories..."
   create_dirs
   echo
 
-  # 4. Install rfmpd binary
-  log_info "Step 4/6: Installing rfmpd binary..."
+  # 3. Install rfmpd binary
+  log_info "Step 3/5: Installing rfmpd binary..."
   install_rfmpd_binary
   echo
 
-  # 4.5. Install Modem73 binary (optional)
-  log_info "Step 4.5/6: Installing Modem73 binary (optional)..."
-  install_modem73_binary
-  echo
-
-  # 5. Write config
-  log_info "Step 5/6: Writing configuration..."
+  # 4. Write config
+  log_info "Step 4/5: Writing configuration..."
   write_rfmpd_config
-  find_or_create_direwolf_config
   echo
 
-  # 6. Install systemd service (optional)
-  log_info "Step 6/6: Systemd service (optional)..."
+  # 5. Install systemd service (optional)
+  log_info "Step 5/5: Systemd service (optional)..."
   install_systemd_service
   echo
 
@@ -634,8 +403,10 @@ main() {
   echo "============================================================"
   echo
   log_info "Next steps:"
-  echo "  1. Edit config:        $CONFIG_DIR/config.yaml  (set node.callsign)"
-  echo "  2. Edit direwolf.conf: the path printed above (set ADEVICE, MYCALL, PTT)"
+  echo "  1. Edit config:        $CONFIG_DIR/config.yaml  (set node.callsign, kiss_host, kiss_port)"
+  echo "  2. Set up your KISS modem (Direwolf, Modem73, etc.) to listen on KISS TCP port"
+  echo "     Example Direwolf:  KISSPORT=8001"
+  echo "     Example Modem73:   modem73 --port 8001 --headless"
   echo "  3. Start rfmpd:"
   if [[ "$IS_ROOT" == "true" ]]; then
     echo "       systemctl start rfmpd"
@@ -643,10 +414,9 @@ main() {
     echo "       systemctl --user start rfmpd"
     echo "       # or run manually: $BIN_DIR/rfmpd -c $CONFIG_DIR/config.yaml"
   fi
-  echo "  4. Open http://localhost:8080 and use Settings -> Direwolf to"
-  echo "     start/stop/restart Direwolf, edit its config, and watch logs (SSE)."
+  echo "  4. Open http://localhost:8080 to use the web UI"
   echo
-  log_info "Direwolf is managed by rfmpd as a separate host process."
+  log_info "rfmpd connects to a KISS TCP endpoint. The modem process is managed externally."
   echo
 }
 

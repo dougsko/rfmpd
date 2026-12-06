@@ -29,8 +29,6 @@ func main() {
 	configPath := flag.String("c", "", "path to config file")
 	verbose := flag.Bool("v", false, "verbose logging")
 	showVersion := flag.Bool("version", false, "print version and exit")
-	sim := flag.Bool("sim", false, "connect to RF simulator broker instead of Direwolf")
-	simPort := flag.Int("sim-port", 8055, "RF simulator broker port")
 	flag.Parse()
 
 	if *showVersion {
@@ -42,12 +40,6 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
 		os.Exit(1)
-	}
-
-	if *sim {
-		cfg.Network.DirewolfHost = "127.0.0.1"
-		cfg.Network.DirewolfPort = *simPort
-		cfg.Network.OfflineMode = false
 	}
 
 	level := slog.LevelInfo
@@ -93,6 +85,8 @@ func main() {
 		"callsign", cfg.Node.Callsign,
 		"ssid", cfg.Node.SSID,
 		"offline", cfg.Network.OfflineMode,
+		"kiss_host", cfg.Network.KISSHost,
+		"kiss_port", cfg.Network.KISSPort,
 	)
 
 	d, err := daemon.New(cfg, logger)

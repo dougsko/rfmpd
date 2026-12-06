@@ -3,18 +3,18 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-
-	"github.com/dougsko/rfmpd/internal/config"
-	"github.com/dougsko/rfmpd/internal/encoding"
-	"github.com/gorilla/websocket"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/dougsko/rfmpd/internal/encoding"
+	"github.com/gorilla/websocket"
 )
 
 var channelRegex = regexp.MustCompile(`^[a-z0-9_-]{1,20}$`)
@@ -155,7 +155,6 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Format timestamps
 	result := make([]map[string]interface{}, 0, len(nodes))
 	for _, node := range nodes {
 		formatted := map[string]interface{}{
@@ -275,7 +274,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	result := map[string]interface{}{
 		"version":               s.Version,
 		"uptime_seconds":        stats["uptime_seconds"],
-		"connected_to_direwolf": s.daemon.IsConnected(),
+		"connected_to_kiss":     s.daemon.IsConnected(),
 		"node_callsign":         fullCallsign,
 		"stats":                 stats,
 	}
@@ -341,14 +340,12 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	s.logger.Info("WebSocket client connected", "clients", count)
 
-	// Set up pong handler to keep the connection alive
 	conn.SetPongHandler(func(string) error {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 
-	// Ping ticker
 	done := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
@@ -405,104 +402,16 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			merged.Node.Callsign = strings.ToUpper(strings.TrimSpace(incoming.Node.Callsign))
 		}
 		merged.Node.SSID = incoming.Node.SSID
-		if incoming.Network.DirewolfHost != "" {
-			merged.Network.DirewolfHost = incoming.Network.DirewolfHost
+		if incoming.Network.KISSHost != "" {
+			merged.Network.KISSHost = incoming.Network.KISSHost
 		}
-		if incoming.Network.DirewolfPort > 0 {
-			merged.Network.DirewolfPort = incoming.Network.DirewolfPort
+		if incoming.Network.KISSPort > 0 {
+			merged.Network.KISSPort = incoming.Network.KISSPort
+		}
+		if incoming.Network.ReconnectInterval > 0 {
+			merged.Network.ReconnectInterval = incoming.Network.ReconnectInterval
 		}
 		merged.Network.OfflineMode = incoming.Network.OfflineMode
-		if incoming.Network.ModemType != "" {
-			merged.Network.ModemType = incoming.Network.ModemType
-		}
-		// Common modem settings (apply to both Direwolf and Modem73)
-		if incoming.Network.AudioDevice != "" {
-			merged.Network.AudioDevice = incoming.Network.AudioDevice
-		}
-		if incoming.Network.PTTMethod != "" {
-			merged.Network.PTTMethod = incoming.Network.PTTMethod
-		}
-		if incoming.Network.RigctlHost != "" {
-			merged.Network.RigctlHost = incoming.Network.RigctlHost
-		}
-		if incoming.Network.RigctlPort > 0 {
-			merged.Network.RigctlPort = incoming.Network.RigctlPort
-		}
-		if incoming.Network.HamlibModel != "" {
-			merged.Network.HamlibModel = incoming.Network.HamlibModel
-		}
-		if incoming.Network.HamlibDevice != "" {
-			merged.Network.HamlibDevice = incoming.Network.HamlibDevice
-		}
-		if incoming.Network.HamlibBaud > 0 {
-			merged.Network.HamlibBaud = incoming.Network.HamlibBaud
-		}
-		if incoming.Network.VOXFreq > 0 {
-			merged.Network.VOXFreq = incoming.Network.VOXFreq
-		}
-		if incoming.Network.VOXLead > 0 {
-			merged.Network.VOXLead = incoming.Network.VOXLead
-		}
-		if incoming.Network.VOXTail > 0 {
-			merged.Network.VOXTail = incoming.Network.VOXTail
-		}
-		// Config file paths
-		if incoming.Network.DirewolfConfigPath != "" {
-			merged.Network.DirewolfConfigPath = incoming.Network.DirewolfConfigPath
-		}
-		if incoming.Network.Modem73ConfigPath != "" {
-			merged.Network.Modem73ConfigPath = incoming.Network.Modem73ConfigPath
-		}
-
-	// Modem73-specific settings
-		if incoming.Network.Modem73Host != "" {
-			merged.Network.Modem73Host = incoming.Network.Modem73Host
-		}
-		if incoming.Network.Modem73Port > 0 {
-			merged.Network.Modem73Port = incoming.Network.Modem73Port
-		}
-		if incoming.Network.Modem73ControlPort > 0 {
-			merged.Network.Modem73ControlPort = incoming.Network.Modem73ControlPort
-		}
-		if incoming.Network.Modem73LANMode {
-			merged.Network.Modem73LANMode = incoming.Network.Modem73LANMode
-		}
-		if incoming.Network.Modem73BinaryPath != "" {
-			merged.Network.Modem73BinaryPath = incoming.Network.Modem73BinaryPath
-		}
-		// Modem73 decoder
-		if incoming.Network.Modem73ModemType != "" {
-			merged.Network.Modem73ModemType = incoming.Network.Modem73ModemType
-		}
-		if incoming.Network.Modem73RobustMode != 0 {
-			merged.Network.Modem73RobustMode = incoming.Network.Modem73RobustMode
-		}
-		if incoming.Network.Modem73MFSKMode != 0 {
-			merged.Network.Modem73MFSKMode = incoming.Network.Modem73MFSKMode
-		}
-		if incoming.Network.Modem73Modulation != "" {
-			merged.Network.Modem73Modulation = incoming.Network.Modem73Modulation
-		}
-		if incoming.Network.Modem73CodeRate != "" {
-			merged.Network.Modem73CodeRate = incoming.Network.Modem73CodeRate
-		}
-		// Modem73 advanced
-		if incoming.Network.Modem73Headless {
-			merged.Network.Modem73Headless = incoming.Network.Modem73Headless
-		}
-		if incoming.Network.Modem73ExtraArgs != "" {
-			merged.Network.Modem73ExtraArgs = incoming.Network.Modem73ExtraArgs
-		}
-		// Modem73 RX Decoders
-		merged.Network.Modem73MFskRx = incoming.Network.Modem73MFskRx
-		merged.Network.Modem73OfdmRx = incoming.Network.Modem73OfdmRx
-		merged.Network.Modem73RobustRx = incoming.Network.Modem73RobustRx
-		// Modem73 Fragmentation
-		merged.Network.Modem73Frag = incoming.Network.Modem73Frag
-		// Deprecated
-		if incoming.Network.Modem73CLIArgs != "" {
-			merged.Network.Modem73CLIArgs = incoming.Network.Modem73CLIArgs
-		}
 		if incoming.Sync.SyncInterval > 0 {
 			merged.Sync.SyncInterval = incoming.Sync.SyncInterval
 		}
@@ -528,6 +437,52 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if err := s.daemon.SaveConfig(&merged); err != nil {
+			writeJSON(w, 500, map[string]string{"detail": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]string{"status": "saved"})
+	default:
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+	}
+}
+
+func (s *Server) handleKissConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case "GET":
+		cfg := s.daemon.GetFullConfig()
+		writeJSON(w, 200, map[string]interface{}{
+			"kiss_host":           cfg.Network.KISSHost,
+			"kiss_port":           cfg.Network.KISSPort,
+			"reconnect_interval":  cfg.Network.ReconnectInterval,
+			"offline_mode":        cfg.Network.OfflineMode,
+		})
+	case "PUT":
+		var req struct {
+			KISSHost           string `json:"kiss_host"`
+			KISSPort           int    `json:"kiss_port"`
+			ReconnectInterval  int    `json:"reconnect_interval"`
+			OfflineMode        bool   `json:"offline_mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, 422, map[string]string{"detail": "invalid request body"})
+			return
+		}
+
+		existing := s.daemon.GetFullConfig()
+		merged := *existing
+
+		if req.KISSHost != "" {
+			merged.Network.KISSHost = req.KISSHost
+		}
+		if req.KISSPort > 0 {
+			merged.Network.KISSPort = req.KISSPort
+		}
+		if req.ReconnectInterval > 0 {
+			merged.Network.ReconnectInterval = req.ReconnectInterval
+		}
+		merged.Network.OfflineMode = req.OfflineMode
+
 		if err := s.daemon.SaveConfig(&merged); err != nil {
 			writeJSON(w, 500, map[string]string{"detail": err.Error()})
 			return
@@ -579,7 +534,6 @@ func (s *Server) handleEncoding(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// availableEncodings returns the list of valid payload encoding names.
 func availableEncodings() []string {
 	return []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64", "randomxor"}
 }
@@ -602,22 +556,18 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	// Call GitHub API to get latest release
 	latest := s.daemon.GetLatestRelease()
 	if latest == nil {
 		writeJSON(w, 500, map[string]string{"error": "failed to get latest release"})
 		return
 	}
 
-	// Compare versions
 	current := s.Version
 	if latest.Version == "" {
-		// Shouldn't happen, but handle it
 		writeJSON(w, 500, map[string]string{"error": "invalid latest release data"})
 		return
 	}
 
-	// Normalize version strings for comparison (strip 'v' prefix if present)
 	normalizeVersion := func(v string) string {
 		if len(v) > 0 && v[0] == 'v' {
 			return v[1:]
@@ -625,7 +575,6 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return v
 	}
 
-	// Compare version strings (assuming semantic versioning)
 	if normalizeVersion(latest.Version) == normalizeVersion(current) {
 		writeJSON(w, 200, map[string]string{
 			"available":      "false",
@@ -643,31 +592,61 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
-	// Download and install latest release
 	if err := s.daemon.UpdateToLatestRelease(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 
-	// Schedule a restart in a goroutine so the HTTP response can be sent first
 	go func() {
-		// Give the client time to receive the response
 		time.Sleep(500 * time.Millisecond)
 
-		// Try to restart via systemctl (works for both system and user services)
 		cmd := exec.Command("systemctl", "restart", "rfmpd")
 		if err := cmd.Run(); err != nil {
-			// systemctl failed (e.g., not running under systemd).
-			// Attempt self-restart by re-executing the current binary with the new code.
-			// The binary was already replaced on disk by UpdateToLatestRelease().
 			exe, _ := os.Executable()
 			syscall.Exec(exe, os.Args, os.Environ())
-			// If syscall.Exec fails (shouldn't), fall back to os.Exit
 			os.Exit(0)
 		}
 	}()
 
 	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Update installed. Service will restart."})
+}
+
+// System info endpoints (generic hardware info, not modem-specific)
+
+func (s *Server) handleSystemAudioDevices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	// TODO: implement arecord -l parsing
+	writeJSON(w, 200, []map[string]string{})
+}
+
+func (s *Server) handleSystemSerialPorts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	// TODO: implement serial port detection
+	writeJSON(w, 200, []map[string]string{})
+}
+
+func (s *Server) handleSystemRigModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	// TODO: implement hamlib model listing
+	writeJSON(w, 200, []map[string]string{})
+}
+
+func (s *Server) handleSystemRigProbe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	// TODO: implement rigctld probe
+	writeJSON(w, 200, map[string]string{"status": "not implemented"})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

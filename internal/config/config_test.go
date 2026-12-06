@@ -12,8 +12,8 @@ node:
   callsign: "W1AW"
   ssid: 1
 network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: 8001
+  kiss_host: "127.0.0.1"
+  kiss_port: 8001
   offline_mode: true
 `
 	f, _ := os.CreateTemp("", "config-*.yaml")
@@ -76,8 +76,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Node.Callsign != "N0CALL" {
 		t.Errorf("expected N0CALL, got %s", cfg.Node.Callsign)
 	}
-	if cfg.Network.DirewolfPort != 8001 {
-		t.Errorf("expected port 8001, got %d", cfg.Network.DirewolfPort)
+	if cfg.Network.KISSPort != 8001 {
+		t.Errorf("expected port 8001, got %d", cfg.Network.KISSPort)
 	}
 	if cfg.API.Port != 8080 {
 		t.Errorf("expected api port 8080, got %d", cfg.API.Port)
@@ -179,7 +179,6 @@ storage:
 }
 
 func TestLoadConfig_SearchPath(t *testing.T) {
-	// Create a config.yaml in the working directory (first search path)
 	content := `
 node:
   callsign: "FOUND"
@@ -227,8 +226,8 @@ node:
   callsign: "KD2ABC"
   ssid: 3
 network:
-  direwolf_host: "192.168.1.1"
-  direwolf_port: 9001
+  kiss_host: "192.168.1.1"
+  kiss_port: 9001
   reconnect_interval: 10
   offline_mode: false
 protocol:
@@ -266,11 +265,11 @@ logging:
 	if cfg.Node.SSID != 3 {
 		t.Errorf("ssid: %d", cfg.Node.SSID)
 	}
-	if cfg.Network.DirewolfHost != "192.168.1.1" {
-		t.Errorf("host: %s", cfg.Network.DirewolfHost)
+	if cfg.Network.KISSHost != "192.168.1.1" {
+		t.Errorf("host: %s", cfg.Network.KISSHost)
 	}
-	if cfg.Network.DirewolfPort != 9001 {
-		t.Errorf("port: %d", cfg.Network.DirewolfPort)
+	if cfg.Network.KISSPort != 9001 {
+		t.Errorf("port: %d", cfg.Network.KISSPort)
 	}
 	if cfg.Protocol.FragmentThreshold != 150 {
 		t.Errorf("threshold: %d", cfg.Protocol.FragmentThreshold)
@@ -292,36 +291,26 @@ logging:
 	}
 }
 
-func TestConfig_DefaultModemType(t *testing.T) {
+func TestConfig_DefaultKISS(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.Network.ModemType != "direwolf" {
-		t.Errorf("default ModemType should be \"direwolf\", got %s", cfg.Network.ModemType)
+	if cfg.Network.KISSHost != "127.0.0.1" {
+		t.Errorf("default KISSHost should be 127.0.0.1, got %s", cfg.Network.KISSHost)
 	}
-	if cfg.Network.Modem73Host != "127.0.0.1" {
-		t.Errorf("default Modem73Host should be 127.0.0.1, got %s", cfg.Network.Modem73Host)
-	}
-	if cfg.Network.Modem73Port != 8001 {
-		t.Errorf("default Modem73Port should be 8001, got %d", cfg.Network.Modem73Port)
-	}
-	if cfg.Network.Modem73CLIArgs != "" {
-		t.Errorf("default Modem73CLIArgs should be empty, got %q", cfg.Network.Modem73CLIArgs)
+	if cfg.Network.KISSPort != 8001 {
+		t.Errorf("default KISSPort should be 8001, got %d", cfg.Network.KISSPort)
 	}
 }
 
-func TestLoadConfig_WithModem73(t *testing.T) {
+func TestLoadConfig_WithKISS(t *testing.T) {
 	content := `
 node:
   callsign: "K3DEP"
   ssid: 1
 network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: 8001
+  kiss_host: "192.168.1.100"
+  kiss_port: 8002
   reconnect_interval: 5
   offline_mode: true
-  modem_type: modem73
-  modem73_host: "127.0.0.1"
-  modem73_port: 8001
-  modem73_cli_args: "--callsign K3DEP -p 8001 --device plughw:Transceiver,0 --ptt hamlib --hamlib-model 2028 --hamlib-device /dev/ttyACM0 --headless"
 `
 	f, _ := os.CreateTemp("", "config-*.yaml")
 	f.WriteString(content)
@@ -332,17 +321,16 @@ network:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Network.ModemType != "modem73" {
-		t.Errorf("expected modem_type modem73, got %s", cfg.Network.ModemType)
+	if cfg.Network.KISSHost != "192.168.1.100" {
+		t.Errorf("expected kiss_host 192.168.1.100, got %s", cfg.Network.KISSHost)
 	}
-	if cfg.Network.Modem73Host != "127.0.0.1" {
-		t.Errorf("expected modem73_host 127.0.0.1, got %s", cfg.Network.Modem73Host)
+	if cfg.Network.KISSPort != 8002 {
+		t.Errorf("expected kiss_port 8002, got %d", cfg.Network.KISSPort)
 	}
-	if cfg.Network.Modem73Port != 8001 {
-		t.Errorf("expected modem73_port 8001, got %d", cfg.Network.Modem73Port)
+	if cfg.Network.ReconnectInterval != 5 {
+		t.Errorf("expected reconnect_interval 5, got %d", cfg.Network.ReconnectInterval)
 	}
-	expectedArgs := "--callsign K3DEP -p 8001 --device plughw:Transceiver,0 --ptt hamlib --hamlib-model 2028 --hamlib-device /dev/ttyACM0 --headless"
-	if cfg.Network.Modem73CLIArgs != expectedArgs {
-		t.Errorf("expected CLI args %q, got %q", expectedArgs, cfg.Network.Modem73CLIArgs)
+	if !cfg.Network.OfflineMode {
+		t.Error("expected offline_mode true")
 	}
 }

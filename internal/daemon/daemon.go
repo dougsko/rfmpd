@@ -24,16 +24,15 @@ import (
 )
 
 type Daemon struct {
-	Config       *config.Config
-	ConfigPath   string
-	DB           *storage.Database
+	Config        *config.Config
+	ConfigPath    string
+	DB            *storage.Database
 	NetworkClient network.NetworkClient
-	ModemManager ModemManager
-	Timing       *gosync.Timing
-	Fragmenter   *protocol.Fragmenter
-	Logger       *slog.Logger
-	txCh         chan struct{}
-	Encoder      encoding.Encoder
+	Timing        *gosync.Timing
+	Fragmenter    *protocol.Fragmenter
+	Logger        *slog.Logger
+	txCh          chan struct{}
+	Encoder       encoding.Encoder
 
 	startTime    time.Time
 	apiServer    APIBroadcaster
@@ -50,148 +49,45 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
-	var client network.NetworkClient
-	var modemMgr ModemManager
-
-	switch cfg.Network.ModemType {
-	case "modem73":
-		host := cfg.Network.Modem73Host
-		if host == "" {
-			host = "127.0.0.1"
-		}
-		port := cfg.Network.Modem73Port
-		if port <= 0 {
-			port = 8001
-		}
-		client = network.NewModem73Client(host, port, cfg.Node.Callsign, cfg.Node.SSID, logger)
-
-		// Create and configure Modem73Manager with common + modem-specific config
-		modem73Mgr := NewModem73Manager()
-		modem73Config := ModemConfig{
-			Modem73: &Modem73ModemConfig{
-				Common: config.ModemCommonConfig{
-					AudioDevice:  cfg.Network.AudioDevice,
-					PTTMethod:    cfg.Network.PTTMethod,
-					RigctlHost:   cfg.Network.RigctlHost,
-					RigctlPort:   cfg.Network.RigctlPort,
-					HamlibModel:  cfg.Network.HamlibModel,
-					HamlibDevice: cfg.Network.HamlibDevice,
-					HamlibBaud:   cfg.Network.HamlibBaud,
-					VOXFreq:      cfg.Network.VOXFreq,
-					VOXLead:      cfg.Network.VOXLead,
-					VOXTail:      cfg.Network.VOXTail,
-					ConfigPath:   cfg.Network.Modem73ConfigPath,
-					BinaryPath:   cfg.Network.Modem73BinaryPath,
-				},
-				Host:          cfg.Network.Modem73Host,
-				Port:          cfg.Network.Modem73Port,
-				ControlPort:   cfg.Network.Modem73ControlPort,
-				LANMode:       cfg.Network.Modem73LANMode,
-				ModemType:     cfg.Network.Modem73ModemType,
-				RobustMode:    cfg.Network.Modem73RobustMode,
-				MFSKMode:      cfg.Network.Modem73MFSKMode,
-				Modulation:    cfg.Network.Modem73Modulation,
-				CodeRate:      cfg.Network.Modem73CodeRate,
-				Headless:      cfg.Network.Modem73Headless,
-				ExtraArgs:     cfg.Network.Modem73ExtraArgs,
-				MFskRx:        cfg.Network.Modem73MFskRx,
-				OfdmRx:        cfg.Network.Modem73OfdmRx,
-				RobustRx:      cfg.Network.Modem73RobustRx,
-				Frag:          cfg.Network.Modem73Frag,
-			},
-		}
-		modem73Mgr.SetConfig(modem73Config)
-		modemMgr = modem73Mgr
-
-		// Start the Modem73 process
-		if err := modem73Mgr.Start(); err != nil {
-			return nil, fmt.Errorf("failed to start Modem73: %w", err)
-		}
-
-		// Modem73 uses config file for all settings (like Direwolf).
-		// No control port connection needed.
-
-		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
-		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
-		enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
-		if !ok {
-			return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
-		}
-
-		d := &Daemon{
-			Config:       cfg,
-			DB:           db,
-			NetworkClient: client,
-			ModemManager: modemMgr,
-			Timing:       timing,
-			Fragmenter:   fragmenter,
-			Logger:       logger,
-			txCh:         make(chan struct{}, 1),
-			startTime:    time.Now(),
-			Encoder:      enc,
-		}
-		client.SetOnFrame(d.handleReceivedFrame)
-		return d, nil
-
-	default: // "direwolf" or empty
-		direwolf := network.NewDirewolfClient(
-			cfg.Network.DirewolfHost,
-			cfg.Network.DirewolfPort,
-			cfg.Node.Callsign,
-			cfg.Node.SSID,
-			time.Duration(cfg.Network.ReconnectInterval)*time.Second,
-			logger,
-		)
-
-		// Create and configure DirewolfManager with common + modem-specific config
-		direwolfMgr := NewDirewolfManager()
-		direwolfConfig := ModemConfig{
-			Direwolf: &DirewolfModemConfig{
-				Common: config.ModemCommonConfig{
-					AudioDevice:  cfg.Network.AudioDevice,
-					PTTMethod:    cfg.Network.PTTMethod,
-					RigctlHost:   cfg.Network.RigctlHost,
-					RigctlPort:   cfg.Network.RigctlPort,
-					HamlibModel:  cfg.Network.HamlibModel,
-					HamlibDevice: cfg.Network.HamlibDevice,
-					HamlibBaud:   cfg.Network.HamlibBaud,
-					VOXFreq:      cfg.Network.VOXFreq,
-					VOXLead:      cfg.Network.VOXLead,
-					VOXTail:      cfg.Network.VOXTail,
-					ConfigPath:   cfg.Network.DirewolfConfigPath,
-				},
-			},
-		}
-		direwolfMgr.SetConfig(direwolfConfig)
-		modemMgr = direwolfMgr
-
-		// Start the Direwolf process
-		if err := direwolfMgr.Start(); err != nil {
-			return nil, fmt.Errorf("failed to start Direwolf: %w", err)
-		}
-
-		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
-		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
-		enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
-		if !ok {
-			return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
-		}
-
-		d := &Daemon{
-			Config:       cfg,
-			DB:           db,
-			NetworkClient: direwolf,
-			ModemManager: modemMgr,
-			Timing:       timing,
-			Fragmenter:   fragmenter,
-			Logger:       logger,
-			txCh:         make(chan struct{}, 1),
-			startTime:    time.Now(),
-			Encoder:      enc,
-		}
-		direwolf.SetOnFrame(d.handleReceivedFrame)
-		return d, nil
+	// Create KISS client based on configured host/port
+	// Works with any KISS-compatible modem (Direwolf, Modem73, KissTNC, etc.)
+	host := cfg.Network.KISSHost
+	if host == "" {
+		host = "127.0.0.1"
 	}
+	port := cfg.Network.KISSPort
+	if port <= 0 {
+		port = 8001
+	}
+	reconnectInterval := time.Duration(cfg.Network.ReconnectInterval) * time.Second
+	if reconnectInterval <= 0 {
+		reconnectInterval = 5 * time.Second
+	}
+
+	var client network.NetworkClient
+	// Use Modem73Client as the generic KISS client (it's just a KISS TCP client)
+	client = network.NewModem73Client(host, port, cfg.Node.Callsign, cfg.Node.SSID, logger)
+
+	timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
+	fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
+	enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
+	if !ok {
+		return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
+	}
+
+	d := &Daemon{
+		Config:        cfg,
+		DB:            db,
+		NetworkClient: client,
+		Timing:        timing,
+		Fragmenter:    fragmenter,
+		Logger:        logger,
+		txCh:          make(chan struct{}, 1),
+		startTime:     time.Now(),
+		Encoder:       enc,
+	}
+	client.SetOnFrame(d.handleReceivedFrame)
+	return d, nil
 }
 
 func (d *Daemon) SetAPIServer(s APIBroadcaster) {
@@ -204,6 +100,7 @@ func (d *Daemon) NotifyTransmission(frameType, frameData string, delaySeconds fl
 	}
 	return nil
 }
+
 func (d *Daemon) Run(ctx context.Context) error {
 	if !d.Config.Network.OfflineMode {
 		go d.NetworkClient.Run(ctx)
@@ -700,6 +597,9 @@ func (d *Daemon) SetCallsign(callsign string, ssid int) error {
 	if dc, ok := d.NetworkClient.(*network.DirewolfClient); ok {
 		dc.Callsign = d.Config.Node.Callsign
 		dc.SSID = d.Config.Node.SSID
+	} else if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
+		mc.Callsign = d.Config.Node.Callsign
+		mc.SSID = d.Config.Node.SSID
 	}
 
 	savePath := d.ConfigPath
@@ -760,6 +660,9 @@ func (d *Daemon) SaveConfig(cfg *config.Config) error {
 	if dc, ok := d.NetworkClient.(*network.DirewolfClient); ok {
 		dc.Callsign = d.Config.Node.Callsign
 		dc.SSID = d.Config.Node.SSID
+	} else if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
+		mc.Callsign = d.Config.Node.Callsign
+		mc.SSID = d.Config.Node.SSID
 	}
 	return nil
 }
@@ -987,125 +890,6 @@ func (d *Daemon) serializeForClient(msg map[string]interface{}) map[string]inter
 	}
 	result["transmitted_at"] = nil
 	return result
-}
-
-// ModemStatus returns the current status of the modem process.
-func (d *Daemon) ModemStatus() map[string]interface{} {
-	if d.ModemManager == nil {
-		return map[string]interface{}{"running": false}
-	}
-	status := d.ModemManager.GetStatus()
-	return map[string]interface{}{
-		"running":       status.Running,
-		"pid":           status.PID,
-		"uptime_sec":    status.Uptime.Seconds(),
-		"restart_count": status.RestartCount,
-		"last_exit_code": status.LastExitCode,
-		"started_at":    status.StartedAt,
-	}
-}
-
-// ModemConfig returns the current modem configuration.
-func (d *Daemon) ModemConfig() (ModemConfig, error) {
-	if d.ModemManager == nil {
-		return ModemConfig{}, fmt.Errorf("no modem manager")
-	}
-	return d.ModemManager.GetConfig(), nil
-}
-
-// ModemStart starts the modem process.
-func (d *Daemon) ModemStart() error {
-	if d.ModemManager == nil {
-		return fmt.Errorf("no modem manager")
-	}
-	return d.ModemManager.Start()
-}
-
-// ModemStop stops the running modem process.
-func (d *Daemon) ModemStop() error {
-	if d.ModemManager == nil {
-		return fmt.Errorf("no modem manager")
-	}
-	return d.ModemManager.Stop()
-}
-
-// ModemRestart restarts the modem process.
-func (d *Daemon) ModemRestart() error {
-	if d.ModemManager == nil {
-		return fmt.Errorf("no modem manager")
-	}
-	return d.ModemManager.Restart()
-}
-
-// ModemLogChannel returns the channel for log streaming.
-func (d *Daemon) ModemLogChannel() <-chan string {
-	if d.ModemManager == nil {
-		return nil
-	}
-	return d.ModemManager.LogChannel()
-}
-
-// DirewolfConfig returns the Direwolf config file path and content (for backward compat).
-func (d *Daemon) DirewolfConfig() (string, string, error) {
-	return ReadConfig()
-}
-
-// DirewolfValidateConfigContent validates the given config content string (for backward compat).
-func (d *Daemon) DirewolfValidateConfigContent(content string) error {
-	return ValidateConfigContent(content)
-}
-
-// DirewolfValidateConfig validates the given config file path (for backward compat).
-func (d *Daemon) DirewolfValidateConfig(configPath string) error {
-	return ValidateConfig(configPath)
-}
-
-// DirewolfWriteConfig writes content to the Direwolf config file (for backward compat).
-func (d *Daemon) DirewolfWriteConfig(configPath string, content string) error {
-	return WriteConfig(configPath, content)
-}
-
-// unwrapPayload reverses payload encoding on inbound frames.
-//
-// Outbound frames are optionally wrapped as [encoding_id][encoded_payload]
-// (see internal/encoding). To stay backward-compatible with peers that send
-// raw protobuf, we detect those by their leading protobuf wire tag:
-//   - 0x0a => field 1 (MSG), length-delimited
-//   - 0x12 => field 2 (FRAG), length-delimited
-//   - 0x1a => field 3 (SVEC), length-delimited
-//
-// If the first byte is one of those tags we treat the frame as raw; otherwise
-// we assume it carries an encoding header and decode it.
-// Modem73Status returns whether the Modem73 control connection is active and the control port.
-func (d *Daemon) Modem73Status() (bool, int) {
-	if mc, ok := d.NetworkClient.(network.Modem73Controller); ok {
-		return mc.IsControlConnected(), mc.ControlPortNumber()
-	}
-	return false, 0
-}
-
-// Modem73ControlRequest sends a control command and returns the raw JSON response.
-func (d *Daemon) Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) {
-	mc, ok := d.NetworkClient.(network.Modem73Controller)
-	if !ok {
-		return nil, fmt.Errorf("modem73 client not active")
-	}
-	if !mc.IsControlConnected() {
-		return nil, fmt.Errorf("control port not connected")
-	}
-	return mc.ControlRequest(cmd, timeout)
-}
-
-// SendModem73Command sends a raw command to the Modem73 control port.
-func (d *Daemon) SendModem73Command(cmd network.Modem73ControlCommand) error {
-	mc, ok := d.NetworkClient.(network.Modem73Controller)
-	if !ok {
-		return fmt.Errorf("modem73 client not active")
-	}
-	if !mc.IsControlConnected() {
-		return fmt.Errorf("control port not connected")
-	}
-	return mc.ControlSendCommand(&cmd)
 }
 
 func (d *Daemon) unwrapPayload(info []byte) []byte {
