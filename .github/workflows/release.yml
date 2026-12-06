@@ -56,9 +56,9 @@ jobs:
 
       - name: Build amd64
         run: |
-          go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd .
-          go build -ldflags="-s -w" -o rfmp-display ./cmd/rfmp-display
-          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-amd64.tar.gz" rfmpd rfmp-display
+          go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd-amd64 .
+          go build -ldflags="-s -w" -o rfmp-display-amd64 ./cmd/rfmp-display
+          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-amd64.tar.gz" rfmpd-amd64 rfmp-display-amd64
 
       - name: Build arm64
         run: |
