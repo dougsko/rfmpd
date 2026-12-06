@@ -83,6 +83,15 @@ func DiscoverModem73Binary(explicitPath string) (string, error) {
 		)
 	}
 
+	// Add system-wide paths
+	candidates = append(candidates,
+		"/usr/local/bin/modem73",
+		"/usr/local/bin/modem73-arm64",
+		"/usr/local/bin/modem73-amd64",
+		"/usr/local/bin/modem73-armv7",
+		"/usr/bin/modem73",
+	)
+
 	for _, path := range candidates {
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			return path, nil
