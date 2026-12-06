@@ -24,17 +24,16 @@ import (
 )
 
 type Daemon struct {
-	Config          *config.Config
-	ConfigPath      string
-	DB              *storage.Database
-	NetworkClient   network.NetworkClient
-	DirewolfManager *DirewolfManager
-	Modem73Manager  *Modem73Manager
-	Timing          *gosync.Timing
-	Fragmenter      *protocol.Fragmenter
-	Logger          *slog.Logger
-	txCh            chan struct{}
-	Encoder         encoding.Encoder
+	Config       *config.Config
+	ConfigPath   string
+	DB           *storage.Database
+	NetworkClient network.NetworkClient
+	ModemManager ModemManager
+	Timing       *gosync.Timing
+	Fragmenter   *protocol.Fragmenter
+	Logger       *slog.Logger
+	txCh         chan struct{}
+	Encoder      encoding.Encoder
 
 	startTime    time.Time
 	apiServer    APIBroadcaster
@@ -52,6 +51,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	}
 
 	var client network.NetworkClient
+	var modemMgr ModemManager
 
 	switch cfg.Network.ModemType {
 	case "modem73":
@@ -65,13 +65,37 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		}
 		client = network.NewModem73Client(host, port, cfg.Node.Callsign, cfg.Node.SSID, logger)
 
-		// Create and configure Modem73Manager
+		// Create and configure Modem73Manager with structured config
 		modem73Mgr := NewModem73Manager()
-		modem73Mgr.SetCLIArgs(cfg.Network.Modem73CLIArgs)
-		modem73Mgr.SetBinaryPath(cfg.Network.Modem73BinaryPath)
+		modem73Config := ModemConfig{
+			BinaryPath: cfg.Network.Modem73BinaryPath,
+			ExtraArgs:  cfg.Network.Modem73ExtraArgs,
+			Modem73: &Modem73ModemConfig{
+				Host:           cfg.Network.Modem73Host,
+				Port:           cfg.Network.Modem73Port,
+				ControlPort:    cfg.Network.Modem73ControlPort,
+				LANMode:        cfg.Network.Modem73LANMode,
+				AudioDevice:    cfg.Network.Modem73AudioDevice,
+				PTTMethod:      cfg.Network.Modem73PTTMethod,
+				RigctlHost:     cfg.Network.Modem73RigctlHost,
+				RigctlPort:     cfg.Network.Modem73RigctlPort,
+				HamlibModel:    cfg.Network.Modem73HamlibModel,
+				HamlibDevice:   cfg.Network.Modem73HamlibDevice,
+				HamlibBaud:     cfg.Network.Modem73HamlibBaud,
+				ModemType:      cfg.Network.Modem73ModemType,
+				RobustMode:     cfg.Network.Modem73RobustMode,
+				MFSKMode:       cfg.Network.Modem73MFSKMode,
+				Modulation:     cfg.Network.Modem73Modulation,
+				CodeRate:       cfg.Network.Modem73CodeRate,
+				Headless:       cfg.Network.Modem73Headless,
+				ExtraArgs:      cfg.Network.Modem73ExtraArgs,
+			},
+		}
+		modem73Mgr.SetConfig(modem73Config)
+		modemMgr = modem73Mgr
 
 		// Start the Modem73 process
-		if _, err := modem73Mgr.StartModem73(); err != nil {
+		if err := modem73Mgr.Start(); err != nil {
 			return nil, fmt.Errorf("failed to start Modem73: %w", err)
 		}
 
@@ -104,16 +128,16 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		}
 
 		d := &Daemon{
-			Config:         cfg,
-			DB:             db,
-			NetworkClient:  client,
-			Modem73Manager: modem73Mgr,
-			Timing:         timing,
-			Fragmenter:     fragmenter,
-			Logger:         logger,
-			txCh:           make(chan struct{}, 1),
-			startTime:      time.Now(),
-			Encoder:        enc,
+			Config:       cfg,
+			DB:           db,
+			NetworkClient: client,
+			ModemManager: modemMgr,
+			Timing:       timing,
+			Fragmenter:   fragmenter,
+			Logger:       logger,
+			txCh:         make(chan struct{}, 1),
+			startTime:    time.Now(),
+			Encoder:      enc,
 		}
 		client.SetOnFrame(d.handleReceivedFrame)
 		return d, nil
@@ -128,6 +152,21 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			logger,
 		)
 
+		// Create and configure DirewolfManager with structured config
+		direwolfMgr := NewDirewolfManager()
+		direwolfConfig := ModemConfig{
+			Direwolf: &DirewolfModemConfig{
+				ConfigPath: cfg.Direwolf.ConfigPath,
+			},
+		}
+		direwolfMgr.SetConfig(direwolfConfig)
+		modemMgr = direwolfMgr
+
+		// Start the Direwolf process
+		if err := direwolfMgr.Start(); err != nil {
+			return nil, fmt.Errorf("failed to start Direwolf: %w", err)
+		}
+
 		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
 		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
 		enc, ok := encoding.DefaultRegistry.GetByName(cfg.Protocol.PayloadEncoding)
@@ -136,16 +175,16 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		}
 
 		d := &Daemon{
-			Config:          cfg,
-			DB:              db,
-			NetworkClient:   direwolf,
-			DirewolfManager: NewDirewolfManager(),
-			Timing:          timing,
-			Fragmenter:      fragmenter,
-			Logger:          logger,
-			txCh:            make(chan struct{}, 1),
-			startTime:       time.Now(),
-			Encoder:         enc,
+			Config:       cfg,
+			DB:           db,
+			NetworkClient: direwolf,
+			ModemManager: modemMgr,
+			Timing:       timing,
+			Fragmenter:   fragmenter,
+			Logger:       logger,
+			txCh:         make(chan struct{}, 1),
+			startTime:    time.Now(),
+			Encoder:      enc,
 		}
 		direwolf.SetOnFrame(d.handleReceivedFrame)
 		return d, nil
@@ -947,52 +986,78 @@ func (d *Daemon) serializeForClient(msg map[string]interface{}) map[string]inter
 	return result
 }
 
-// DirewolfStatus returns the current status of the Direwolf process.
-func (d *Daemon) DirewolfStatus() map[string]interface{} {
+// ModemStatus returns the current status of the modem process.
+func (d *Daemon) ModemStatus() map[string]interface{} {
+	if d.ModemManager == nil {
+		return map[string]interface{}{"running": false}
+	}
+	status := d.ModemManager.GetStatus()
 	return map[string]interface{}{
-		"running":  d.DirewolfManager.IsRunning(),
-		"config":   d.Config.Direwolf.ConfigPath,
-		"log_file": d.Config.Direwolf.ConfigPath, // placeholder
+		"running":       status.Running,
+		"pid":           status.PID,
+		"uptime_sec":    status.Uptime.Seconds(),
+		"restart_count": status.RestartCount,
+		"last_exit_code": status.LastExitCode,
+		"started_at":    status.StartedAt,
 	}
 }
 
-// DirewolfConfig returns the Direwolf config file path and content.
+// ModemConfig returns the current modem configuration.
+func (d *Daemon) ModemConfig() (ModemConfig, error) {
+	if d.ModemManager == nil {
+		return ModemConfig{}, fmt.Errorf("no modem manager")
+	}
+	return d.ModemManager.GetConfig(), nil
+}
+
+// ModemStart starts the modem process.
+func (d *Daemon) ModemStart() error {
+	if d.ModemManager == nil {
+		return fmt.Errorf("no modem manager")
+	}
+	return d.ModemManager.Start()
+}
+
+// ModemStop stops the running modem process.
+func (d *Daemon) ModemStop() error {
+	if d.ModemManager == nil {
+		return fmt.Errorf("no modem manager")
+	}
+	return d.ModemManager.Stop()
+}
+
+// ModemRestart restarts the modem process.
+func (d *Daemon) ModemRestart() error {
+	if d.ModemManager == nil {
+		return fmt.Errorf("no modem manager")
+	}
+	return d.ModemManager.Restart()
+}
+
+// ModemLogChannel returns the channel for log streaming.
+func (d *Daemon) ModemLogChannel() <-chan string {
+	if d.ModemManager == nil {
+		return nil
+	}
+	return d.ModemManager.LogChannel()
+}
+
+// DirewolfConfig returns the Direwolf config file path and content (for backward compat).
 func (d *Daemon) DirewolfConfig() (string, string, error) {
 	return ReadConfig()
 }
 
-// DirewolfStart starts Direwolf with the given config path.
-func (d *Daemon) DirewolfStart(configPath string) error {
-	_, err := d.DirewolfManager.StartDirewolf(configPath)
-	return err
-}
-
-// DirewolfStop stops the running Direwolf process.
-func (d *Daemon) DirewolfStop() error {
-	return d.DirewolfManager.StopDirewolf()
-}
-
-// DirewolfRestart restarts Direwolf with the given config path.
-func (d *Daemon) DirewolfRestart(configPath string) error {
-	return d.DirewolfManager.RestartDirewolf(configPath)
-}
-
-// DirewolfLogChannel returns the channel for log streaming.
-func (d *Daemon) DirewolfLogChannel() <-chan string {
-	return d.DirewolfManager.LogChannel()
-}
-
-// DirewolfValidateConfigContent validates the given config content string.
+// DirewolfValidateConfigContent validates the given config content string (for backward compat).
 func (d *Daemon) DirewolfValidateConfigContent(content string) error {
 	return ValidateConfigContent(content)
 }
 
-// DirewolfValidateConfig validates the given config file path.
+// DirewolfValidateConfig validates the given config file path (for backward compat).
 func (d *Daemon) DirewolfValidateConfig(configPath string) error {
 	return ValidateConfig(configPath)
 }
 
-// DirewolfWriteConfig writes content to the Direwolf config file.
+// DirewolfWriteConfig writes content to the Direwolf config file (for backward compat).
 func (d *Daemon) DirewolfWriteConfig(configPath string, content string) error {
 	return WriteConfig(configPath, content)
 }

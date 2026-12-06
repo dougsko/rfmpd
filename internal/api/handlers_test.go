@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
-	"github.com/dougsko/rfmpd/internal/network"
 	"github.com/gorilla/websocket"
 )
 
@@ -78,31 +77,35 @@ func (m *mockDaemon) IsConnected() bool {
 	return m.connected
 }
 
-func (m *mockDaemon) DirewolfStatus() map[string]interface{} {
+func (m *mockDaemon) ModemStatus() map[string]interface{} {
 	return map[string]interface{}{
-		"running": m.connected,
-		"config":  "N0CALL",
+		"running":       m.connected,
+		"restart_count": 0,
 	}
+}
+
+func (m *mockDaemon) ModemConfig() (config.ModemConfig, error) {
+	return config.ModemConfig{}, nil
+}
+
+func (m *mockDaemon) ModemStart() error {
+	return nil
+}
+
+func (m *mockDaemon) ModemStop() error {
+	return nil
+}
+
+func (m *mockDaemon) ModemRestart() error {
+	return nil
+}
+
+func (m *mockDaemon) ModemLogChannel() <-chan string {
+	return make(chan string, 100)
 }
 
 func (m *mockDaemon) DirewolfConfig() (string, string, error) {
 	return "~/direwolf.conf", "", nil
-}
-
-func (m *mockDaemon) DirewolfStart(configPath string) error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfStop() error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfRestart(configPath string) error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfLogChannel() <-chan string {
-	return make(chan string, 100)
 }
 
 func (m *mockDaemon) DirewolfValidateConfig(configPath string) error {
@@ -123,18 +126,6 @@ func (m *mockDaemon) GetLatestRelease() *ReleaseInfo {
 
 func (m *mockDaemon) UpdateToLatestRelease() error {
 	return nil
-}
-
-func (m *mockDaemon) Modem73Status() (bool, int) {
-	return false, 0
-}
-
-func (m *mockDaemon) SendModem73Command(cmd network.Modem73ControlCommand) error {
-	return nil
-}
-
-func (m *mockDaemon) Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) {
-	return nil, nil
 }
 
 type mockDB struct {

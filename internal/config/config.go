@@ -5,9 +5,71 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
+
+// ModemConfig holds structured configuration for a modem.
+// Both Direwolf and Modem73 use this; modem-specific fields are in sub-structs.
+type ModemConfig struct {
+	// Common fields
+	BinaryPath string // Path to modem binary (empty = auto-discover)
+	ExtraArgs  string // Extra CLI args appended verbatim
+
+	// Modem-specific config (only one is non-nil)
+	Direwolf *DirewolfModemConfig
+	Modem73  *Modem73ModemConfig
+}
+
+// DirewolfModemConfig holds Direwolf-specific configuration.
+type DirewolfModemConfig struct {
+	ConfigPath string // Path to direwolf.conf
+}
+
+// Modem73ModemConfig holds Modem73-specific configuration.
+// All fields map 1:1 to CLI args; no raw CLI string needed.
+type Modem73ModemConfig struct {
+	// Connection
+	Host        string // KISS TCP host (default 127.0.0.1)
+	Port        int    // KISS TCP port (default 8001)
+	ControlPort int    // Control port (default 8073)
+	LANMode     bool   // Bind 0.0.0.0 instead of 127.0.0.1
+	BinaryPath  string // Path to Modem73 binary (optional, defaults to discovery)
+
+	// Audio
+	AudioDevice string // ALSA device (e.g., "plughw:0,0")
+
+	// PTT
+	PTTMethod    string // "none", "rigctl", "hamlib", "vox"
+	RigctlHost   string // For rigctl PTT
+	RigctlPort   int    // For rigctl PTT
+	HamlibModel  string // For hamlib PTT (model number as string)
+	HamlibDevice string // For hamlib PTT (e.g., "/dev/ttyACM0")
+	HamlibBaud   int    // For hamlib PTT (0 = default)
+
+	// Decoder (sent via set_config on control port after start)
+	ModemType  string // "auto", "ofdm", "robust", "mfsk"
+	RobustMode int    // 0 or 1
+	MFSKMode   int    // 0, 4, 8, 16, 32
+	Modulation string // "bpsk", "qpsk", "8psk", "16qam"
+	CodeRate   string // "1/2", "2/3", "3/4"
+
+	// Advanced
+	Headless   bool   // Run in headless mode
+	ExtraArgs  string // Extra CLI args appended verbatim
+}
+
+// ModemStatus represents the current status of a modem process.
+type ModemStatus struct {
+	Running       bool
+	PID           int
+	Uptime        time.Duration
+	RestartCount  int
+	LastExitCode  int
+	LastExitError string
+	StartedAt     time.Time
+}
 
 type Config struct {
 	Node     NodeConfig     `yaml:"node" json:"node"`
@@ -35,19 +97,39 @@ type NetworkConfig struct {
 	OfflineMode       bool   `yaml:"offline_mode" json:"offline_mode"`
 	// ModemType selects which modem rfmpd uses: "direwolf" (default) or "modem73"
 	ModemType string `yaml:"modem_type" json:"modem_type,omitempty"`
+
 	// Modem73 settings (used when modem_type is "modem73")
+	// Connection
 	Modem73Host        string `yaml:"modem73_host" json:"modem73_host,omitempty"`
 	Modem73Port        int    `yaml:"modem73_port" json:"modem73_port,omitempty"`                 // KISS data port (default 8001)
 	Modem73ControlPort int    `yaml:"modem73_control_port" json:"modem73_control_port,omitempty"` // Control port (default 8073)
 	Modem73LANMode     bool   `yaml:"modem73_lan_mode" json:"modem73_lan_mode,omitempty"`
-	Modem73CLIArgs     string `yaml:"modem73_cli_args" json:"modem73_cli_args,omitempty"`
 	Modem73BinaryPath  string `yaml:"modem73_binary_path" json:"modem73_binary_path,omitempty"`   // Path to the Modem73 binary (optional, defaults to discovery)
-	// Modem73 decoder selection (sent via set_config on control port)
-	Modem73ModemType   string `yaml:"modem73_modem_type" json:"modem73_modem_type,omitempty"`     // "ofdm", "robust", "mfsk", "auto"
-	Modem73RobustMode  int    `yaml:"modem73_robust_mode" json:"modem73_robust_mode,omitempty"`   // 0=off, 1=on (for robust)
-	Modem73MFSKMode    int    `yaml:"modem73_mfsk_mode" json:"modem73_mfsk_mode,omitempty"`       // MFSK mode number (e.g., 4, 8, 16, 32)
+
+	// Audio
+	Modem73AudioDevice string `yaml:"modem73_audio_device" json:"modem73_audio_device,omitempty"` // ALSA device (e.g., "plughw:0,0")
+
+	// PTT
+	Modem73PTTMethod    string `yaml:"modem73_ptt_method" json:"modem73_ptt_method,omitempty"`     // "none", "rigctl", "hamlib", "vox"
+	Modem73RigctlHost   string `yaml:"modem73_rigctl_host" json:"modem73_rigctl_host,omitempty"`
+	Modem73RigctlPort   int    `yaml:"modem73_rigctl_port" json:"modem73_rigctl_port,omitempty"`
+	Modem73HamlibModel  string `yaml:"modem73_hamlib_model" json:"modem73_hamlib_model,omitempty"`
+	Modem73HamlibDevice string `yaml:"modem73_hamlib_device" json:"modem73_hamlib_device,omitempty"`
+	Modem73HamlibBaud   int    `yaml:"modem73_hamlib_baud" json:"modem73_hamlib_baud,omitempty"`
+
+	// Decoder (sent via set_config on control port after start)
+	Modem73ModemType   string `yaml:"modem73_modem_type" json:"modem73_modem_type,omitempty"`     // "auto", "ofdm", "robust", "mfsk"
+	Modem73RobustMode  int    `yaml:"modem73_robust_mode" json:"modem73_robust_mode,omitempty"`   // 0 or 1
+	Modem73MFSKMode    int    `yaml:"modem73_mfsk_mode" json:"modem73_mfsk_mode,omitempty"`       // 0, 4, 8, 16, 32
 	Modem73Modulation  string `yaml:"modem73_modulation" json:"modem73_modulation,omitempty"`     // "bpsk", "qpsk", "8psk", "16qam"
-	Modem73CodeRate    string `yaml:"modem73_code_rate" json:"modem73_code_rate,omitempty"`       // e.g., "1/2", "2/3", "3/4"
+	Modem73CodeRate    string `yaml:"modem73_code_rate" json:"modem73_code_rate,omitempty"`       // "1/2", "2/3", "3/4"
+
+	// Advanced
+	Modem73Headless   bool   `yaml:"modem73_headless" json:"modem73_headless,omitempty"`
+	Modem73ExtraArgs  string `yaml:"modem73_extra_args" json:"modem73_extra_args,omitempty"`
+
+	// Deprecated: use structured fields above
+	Modem73CLIArgs string `yaml:"modem73_cli_args,omitempty" json:"modem73_cli_args,omitempty"`
 }
 
 type ProtocolConfig struct {
@@ -95,15 +177,23 @@ func DefaultConfig() *Config {
 			SSID:     0,
 		},
 		Network: NetworkConfig{
-			DirewolfHost:       "127.0.0.1",
-			DirewolfPort:       8001,
-			ReconnectInterval:  5,
-			OfflineMode:        false,
-			ModemType:          "direwolf",
-			Modem73Host:        "127.0.0.1",
-			Modem73Port:        8001,
-			Modem73ControlPort: 8073,
-			Modem73LANMode:     false,
+			DirewolfHost:        "127.0.0.1",
+			DirewolfPort:        8001,
+			ReconnectInterval:   5,
+			OfflineMode:         false,
+			ModemType:           "direwolf",
+			Modem73Host:         "127.0.0.1",
+			Modem73Port:         8001,
+			Modem73ControlPort:  8073,
+			Modem73LANMode:      false,
+			Modem73PTTMethod:    "none",
+			Modem73RigctlHost:   "localhost",
+			Modem73RigctlPort:   4532,
+			Modem73HamlibBaud:   0,
+			Modem73ModemType:    "auto",
+			Modem73RobustMode:   0,
+			Modem73MFSKMode:     0,
+			Modem73Headless:     true,
 		},
 		Protocol: ProtocolConfig{
 			FragmentThreshold: 200,

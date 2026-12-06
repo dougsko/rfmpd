@@ -4,7 +4,6 @@ import (
 	"os"
 	"path"
 	"testing"
-	"time"
 )
 
 func TestNewDirewolfManagerDefaults(t *testing.T) {
@@ -12,36 +11,15 @@ func TestNewDirewolfManagerDefaults(t *testing.T) {
 	if m == nil {
 		t.Fatal("NewDirewolfManager returned nil")
 	}
-	if m.logChannel == nil {
-		t.Fatal("logChannel should be initialized")
+	if m.IsRunning() {
+		t.Fatal("IsRunning should return false initially")
 	}
-	if m.doneChan == nil {
-		t.Fatal("doneChan should be initialized")
+	if m.RestartCount() != 0 {
+		t.Fatalf("expected RestartCount 0, got %d", m.RestartCount())
 	}
-	if m.restartPolicy != RestartNever {
-		t.Fatalf("expected restartPolicy RestartNever, got %v", m.restartPolicy)
-	}
-}
-
-func TestSetRestartPolicy(t *testing.T) {
-	m := NewDirewolfManager()
-	delay := 3 * time.Second
-	m.SetRestartPolicy(RestartOnFail, delay, 1.5, 10*time.Second)
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.restartPolicy != RestartOnFail {
-		t.Fatalf("expected RestartOnFail, got %v", m.restartPolicy)
-	}
-	if m.restartDelay != delay {
-		t.Fatalf("expected restartDelay %v, got %v", delay, m.restartDelay)
-	}
-	if m.restartBackoff != 1.5 {
-		t.Fatalf("expected restartBackoff 1.5, got %v", m.restartBackoff)
-	}
-	if m.restartDelayMax != 10*time.Second {
-		t.Fatalf("expected restartDelayMax 10s, got %v", m.restartDelayMax)
+	status := m.GetStatus()
+	if status.Running {
+		t.Fatal("status.Running should be false initially")
 	}
 }
 
@@ -117,8 +95,8 @@ func TestWriteConfigAndReadConfig(t *testing.T) {
 func TestStopDirewolfWhenNotRunning(t *testing.T) {
 	m := NewDirewolfManager()
 	// Stopping when not running should not error
-	if err := m.StopDirewolf(); err != nil {
-		t.Fatalf("StopDirewolf when not running should not error: %v", err)
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop when not running should not error: %v", err)
 	}
 }
 
@@ -126,5 +104,38 @@ func TestIsRunningInitiallyFalse(t *testing.T) {
 	m := NewDirewolfManager()
 	if m.IsRunning() {
 		t.Fatal("IsRunning should return false initially")
+	}
+}
+
+func TestModemManagerInterface(t *testing.T) {
+	m := NewDirewolfManager()
+
+	// Test SetConfig/GetConfig
+	config := ModemConfig{
+		Direwolf: &DirewolfModemConfig{
+			ConfigPath: "/tmp/test.conf",
+		},
+	}
+	if err := m.SetConfig(config); err != nil {
+		t.Fatalf("SetConfig failed: %v", err)
+	}
+	got := m.GetConfig()
+	if got.Direwolf == nil || got.Direwolf.ConfigPath != "/tmp/test.conf" {
+		t.Fatalf("GetConfig didn't return expected config: %+v", got)
+	}
+
+	// Test GetStatus
+	status := m.GetStatus()
+	if status.Running {
+		t.Fatal("status.Running should be false initially")
+	}
+	if status.RestartCount != 0 {
+		t.Fatalf("status.RestartCount should be 0 initially")
+	}
+
+	// Test LogChannel
+	ch := m.LogChannel()
+	if ch == nil {
+		t.Fatal("LogChannel should not be nil")
 	}
 }

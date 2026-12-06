@@ -125,7 +125,9 @@ download_github_release() {
     *) log_error "Unsupported architecture: $arch"; return 1 ;;
   esac
 
-  local url="https://github.com/${repo}/releases/download/${latest_tag}/rfmpd-${latest_tag}-linux-${platform}.tar.gz"
+  # Strip leading 'v' from version for filename
+  local version_for_filename="${latest_tag#v}"
+  local url="https://github.com/${repo}/releases/download/${latest_tag}/rfmpd-${version_for_filename}-linux-${platform}.tar.gz"
   log_info "Downloading rfmpd from $url"
   local tmp; tmp="$(mktemp -d)"
   if ! curl -fsSL "$url" -o "$tmp/rfmpd.tar.gz"; then
@@ -134,16 +136,22 @@ download_github_release() {
   fi
   tar -xzf "$tmp/rfmpd.tar.gz" -C "$tmp"
   local ok=1
-  if [[ -f "$tmp/rfmpd" ]]; then
-    install -m 0755 "$tmp/rfmpd" "$BIN_DIR/rfmpd"
+  # Release archives use arch-suffixed names (e.g. rfmpd-arm64)
+  # Install rfmpd binary (release archives use arch-suffixed names)
+  if [[ -f "$tmp/rfmpd-${platform}" ]]; then
+    install -m 0755 "$tmp/rfmpd-${platform}" "$BIN_DIR/rfmpd"
     log_success "Installed rfmpd to $BIN_DIR/rfmpd"
   else
     log_error "rfmpd binary not found in release archive"
     ok=0
   fi
-  if [[ -f "$tmp/rfmp-display" ]]; then
-    install -m 0755 "$tmp/rfmp-display" "$BIN_DIR/rfmp-display"
+  # Install rfmp-display binary (release archives use arch-suffixed names)
+  if [[ -f "$tmp/rfmp-display-${platform}" ]]; then
+    install -m 0755 "$tmp/rfmp-display-${platform}" "$BIN_DIR/rfmp-display"
     log_success "Installed rfmp-display to $BIN_DIR/rfmp-display"
+  else
+    log_error "rfmp-display binary not found in release archive"
+    ok=0
   fi
   rm -rf "$tmp"
   [[ $ok -eq 1 ]]

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,8 +8,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/dougsko/rfmpd/internal/network"
 )
 
 // systemAudioDevice represents a discovered audio device.
@@ -181,112 +178,6 @@ func (s *Server) handleSystemRigProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-// handleSystemModem73Status returns Modem73 connection status.
-func (s *Server) handleSystemModem73Status(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-
-	// Get status from daemon
-	connected, _ := s.daemon.Modem73Status()
-
-	// Return status information
-	writeJSON(w, 200, map[string]interface{}{
-		"kiss_port":         s.daemon.GetFullConfig().Network.Modem73Port,
-		"control_port":      s.daemon.GetFullConfig().Network.Modem73ControlPort,
-		"kiss_connected":    false,
-		"control_connected": connected,
-	})
-}
-
-// handleSystemModem73Config returns Modem73 configuration info.
-func (s *Server) handleSystemModem73Config(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-
-	// Return config information
-	writeJSON(w, 200, map[string]interface{}{
-		"control_port": s.daemon.GetFullConfig().Network.Modem73ControlPort,
-	})
-}
-
-// handleSystemModem73Control sends a command to Modem73 via the control port.
-func (s *Server) handleSystemModem73Control(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-
-	// Parse command from body
-	var cmdJSON map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&cmdJSON); err != nil {
-		writeJSON(w, 400, map[string]string{"detail": "invalid request body"})
-		return
-	}
-
-	var cmd network.Modem73ControlCommand
-	if cmdJSON["cmd"] != nil {
-		cmd.Cmd = cmdJSON["cmd"].(string)
-	} else if cmdJSON["command"] != nil {
-		cmd.Cmd = cmdJSON["command"].(string)
-	}
-
-	// Pass through all set_config fields so frontend can configure decoders
-	if v, ok := cmdJSON["modem_type"]; ok {
-		switch val := v.(type) {
-		case float64:
-			cmd.ModemType = int(val)
-		case string:
-			cmd.ModemType = 0 // fallthrough - handled as string by modem73
-			_ = val
-		}
-	}
-	if v, ok := cmdJSON["robust_mode"]; ok {
-		switch val := v.(type) {
-		case float64:
-			cmd.RobustMode = int(val)
-		}
-	}
-	if v, ok := cmdJSON["mfsk_mode"]; ok {
-		switch val := v.(type) {
-		case float64:
-			cmd.MFSKMode = int(val)
-		}
-	}
-	if v, ok := cmdJSON["modulation"]; ok {
-		switch val := v.(type) {
-		case string:
-			cmd.Modulation = val
-		}
-	}
-	if v, ok := cmdJSON["code_rate"]; ok {
-		switch val := v.(type) {
-		case string:
-			cmd.CodeRate = val
-		}
-	}
-
-	connConnected, connPort := s.daemon.Modem73Status()
-	if !connConnected {
-		writeJSON(w, 400, map[string]string{"detail": "control port not connected"})
-		return
-	}
-
-	if err := s.daemon.SendModem73Command(cmd); err != nil {
-		writeJSON(w, 500, map[string]string{"detail": "failed to send control command: " + err.Error()})
-		return
-	}
-
-	writeJSON(w, 200, map[string]interface{}{
-		"status":       "sent",
-		"control_port": connPort,
-		"command":      cmd.Cmd,
-	})
-}
-
 func atoi(s string) (int, bool) {
 	if s == "" {
 		return 0, false
@@ -311,4 +202,115 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(s)
+}
+
+// ============ UNIFIED MODEM ENDPOINTS ============
+
+// handleModemStatus returns the current modem status.
+func (s *Server) handleModemStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	status := s.daemon.ModemStatus()
+	writeJSON(w, 200, status)
+}
+
+// handleModemConfig returns the current modem configuration.
+func (s *Server) handleModemConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	config, err := s.daemon.ModemConfig()
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"detail": err.Error()})
+		return
+	}
+	writeJSON(w, 200, config)
+}
+
+// handleModemStart starts the modem process.
+func (s *Server) handleModemStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	if err := s.daemon.ModemStart(); err != nil {
+		writeJSON(w, 500, map[string]string{"detail": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "started"})
+}
+
+// handleModemStop stops the modem process.
+func (s *Server) handleModemStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	if err := s.daemon.ModemStop(); err != nil {
+		writeJSON(w, 500, map[string]string{"detail": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "stopped"})
+}
+
+// handleModemRestart restarts the modem process.
+func (s *Server) handleModemRestart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+	if err := s.daemon.ModemRestart(); err != nil {
+		writeJSON(w, 500, map[string]string{"detail": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "restarted"})
+}
+
+// handleModemLogs returns the SSE log stream for the modem.
+func (s *Server) handleModemLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
+		return
+	}
+
+	logChan := s.daemon.ModemLogChannel()
+	if logChan == nil {
+		writeJSON(w, 503, map[string]string{"detail": "modem logs not available"})
+		return
+	}
+
+	// SSE setup
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, 500, map[string]string{"detail": "streaming not supported"})
+		return
+	}
+
+	// Send initial connected event
+	fmt.Fprintf(w, "event: connected\ndata: {}\n\n")
+	flusher.Flush()
+
+	clientGone := r.Context().Done()
+	for {
+		select {
+		case <-clientGone:
+			return
+		case line, ok := <-logChan:
+			if !ok {
+				return
+			}
+			// Escape newlines for SSE
+			escaped := strings.ReplaceAll(line, "\n", "\\n")
+			fmt.Fprintf(w, "event: log\ndata: {\"line\": %q}\n\n", escaped)
+			flusher.Flush()
+		}
+	}
 }

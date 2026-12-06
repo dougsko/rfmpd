@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
-	"github.com/dougsko/rfmpd/internal/network"
 	"github.com/gorilla/websocket"
 )
+
+// ModemConfig mirrors config.ModemConfig for API interface.
+type ModemConfig = config.ModemConfig
 
 type Server struct {
 	mux         *http.ServeMux
@@ -37,23 +39,21 @@ type DaemonInterface interface {
 	SetPayloadEncoding(name string) error
 	GetDB() interface{}
 	IsConnected() bool
-	// Direwolf management
-	DirewolfStatus() map[string]interface{}
+	// Modem management (unified for Direwolf and Modem73)
+	ModemStatus() map[string]interface{}
+	ModemConfig() (ModemConfig, error)
+	ModemStart() error
+	ModemStop() error
+	ModemRestart() error
+	ModemLogChannel() <-chan string
+	// Direwolf config management (backward compat)
 	DirewolfConfig() (string, string, error)
-	DirewolfStart(configPath string) error
-	DirewolfStop() error
-	DirewolfRestart(configPath string) error
-	DirewolfLogChannel() <-chan string
 	DirewolfValidateConfig(configPath string) error
 	DirewolfValidateConfigContent(content string) error
 	DirewolfWriteConfig(configPath string, content string) error
 	// Update management
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
-	// Modem73 management
-	Modem73Status() (bool, int)                                                                      // Returns if control connection is established and control port number
-	SendModem73Command(cmd network.Modem73ControlCommand) error                                      // Sends a control command to Modem73
-	Modem73ControlRequest(cmd *network.Modem73ControlCommand, timeout time.Duration) ([]byte, error) // Sends a control command and returns the raw JSON response
 }
 
 // ReleaseInfo holds info about a GitHub release.
@@ -178,10 +178,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/system/serial-ports", s.handleSystemSerialPorts)
 	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
 	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
-	s.mux.HandleFunc("/system/modem73-status", s.handleSystemModem73Status)
-	s.mux.HandleFunc("/system/modem73-config", s.handleSystemModem73Config)
-	s.mux.HandleFunc("/system/modem73-control", s.handleSystemModem73Control)
-	// Direwolf management
+	// Modem management (unified)
+	s.mux.HandleFunc("/modem/status", s.handleModemStatus)
+	s.mux.HandleFunc("/modem/config", s.handleModemConfig)
+	s.mux.HandleFunc("/modem/start", s.handleModemStart)
+	s.mux.HandleFunc("/modem/stop", s.handleModemStop)
+	s.mux.HandleFunc("/modem/restart", s.handleModemRestart)
+	s.mux.HandleFunc("/modem/logs", s.handleModemLogs)
+	// Direwolf management (backward compat)
 	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
 	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)
 	s.mux.HandleFunc("/direwolf/start", s.handleDirewolfStart)

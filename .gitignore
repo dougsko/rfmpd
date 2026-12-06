@@ -1,2 +1,18 @@
-# Ignore test files that are not in the repo
-internal/daemon/direwolf_test.go
+# Binaries
+rfmpd
+rfmp-display
+rfmpd-*
+rfmp-display-*
+
+# Release artifacts
+*.tar.gz
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

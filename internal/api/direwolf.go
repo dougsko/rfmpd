@@ -7,19 +7,21 @@ import (
 	"time"
 )
 
-// handleDirewolfStatus returns the current Direwolf process status.
+// handleDirewolfStatus returns the current Direwolf process status (backward compat).
 func (s *Server) handleDirewolfStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 		return
 	}
 
-	status := s.daemon.DirewolfStatus()
+	status := s.daemon.ModemStatus()
+	// Add Direwolf-specific fields for backward compat
+	status["modem_type"] = "direwolf"
 	writeJSON(w, 200, status)
 }
 
 // handleDirewolfConfig handles GET (read) and PUT (write) for the Direwolf
-// config file.
+// config file (backward compat).
 func (s *Server) handleDirewolfConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case "GET":
@@ -48,10 +50,8 @@ func (s *Server) handleDirewolfConfig(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Write the config
-		// Get the discovered path and write
 		path, _, _ := s.daemon.DirewolfConfig()
 		if err := s.daemon.DirewolfWriteConfig(path, req.Content); err != nil {
-			// Fallback: write to a temp location or error
 			writeJSON(w, 500, map[string]string{"detail": "config write failed: " + err.Error()})
 			return
 		}
@@ -64,22 +64,14 @@ func (s *Server) handleDirewolfConfig(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleDirewolfStart starts the Direwolf process.
+// handleDirewolfStart starts the Direwolf process (backward compat).
 func (s *Server) handleDirewolfStart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 		return
 	}
 
-	var req struct {
-		ConfigPath string `json:"config_path"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, 422, map[string]string{"detail": "invalid request"})
-		return
-	}
-
-	if err := s.daemon.DirewolfStart(req.ConfigPath); err != nil {
+	if err := s.daemon.ModemStart(); err != nil {
 		writeJSON(w, 500, map[string]string{"detail": err.Error()})
 		return
 	}
@@ -87,14 +79,14 @@ func (s *Server) handleDirewolfStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]interface{}{"status": "started"})
 }
 
-// handleDirewolfStop stops the Direwolf process.
+// handleDirewolfStop stops the Direwolf process (backward compat).
 func (s *Server) handleDirewolfStop(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 		return
 	}
 
-	if err := s.daemon.DirewolfStop(); err != nil {
+	if err := s.daemon.ModemStop(); err != nil {
 		writeJSON(w, 500, map[string]string{"detail": err.Error()})
 		return
 	}
@@ -102,22 +94,14 @@ func (s *Server) handleDirewolfStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]interface{}{"status": "stopped"})
 }
 
-// handleDirewolfRestart restarts the Direwolf process.
+// handleDirewolfRestart restarts the Direwolf process (backward compat).
 func (s *Server) handleDirewolfRestart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 		return
 	}
 
-	var req struct {
-		ConfigPath string `json:"config_path"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, 422, map[string]string{"detail": "invalid request"})
-		return
-	}
-
-	if err := s.daemon.DirewolfRestart(req.ConfigPath); err != nil {
+	if err := s.daemon.ModemRestart(); err != nil {
 		writeJSON(w, 500, map[string]string{"detail": err.Error()})
 		return
 	}
@@ -125,7 +109,7 @@ func (s *Server) handleDirewolfRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]interface{}{"status": "restarted"})
 }
 
-// handleDirewolfLogs streams Direwolf logs via Server-Sent Events.
+// handleDirewolfLogs streams Direwolf logs via Server-Sent Events (backward compat).
 func (s *Server) handleDirewolfLogs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
@@ -143,7 +127,11 @@ func (s *Server) handleDirewolfLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	logChan := s.daemon.DirewolfLogChannel()
+	logChan := s.daemon.ModemLogChannel()
+	if logChan == nil {
+		writeJSON(w, 503, map[string]string{"detail": "modem logs not available"})
+		return
+	}
 
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -156,7 +144,6 @@ func (s *Server) handleDirewolfLogs(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", line)
 			flusher.Flush()
 		case <-ticker.C:
-			// Keep-alive ping
 			fmt.Fprintf(w, ": ping\n\n")
 			flusher.Flush()
 		}

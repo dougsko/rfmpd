@@ -415,15 +415,46 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if incoming.Network.ModemType != "" {
 			merged.Network.ModemType = incoming.Network.ModemType
 		}
+		// Modem73 connection
 		if incoming.Network.Modem73Host != "" {
 			merged.Network.Modem73Host = incoming.Network.Modem73Host
 		}
 		if incoming.Network.Modem73Port > 0 {
 			merged.Network.Modem73Port = incoming.Network.Modem73Port
 		}
-		if incoming.Network.Modem73CLIArgs != "" {
-			merged.Network.Modem73CLIArgs = incoming.Network.Modem73CLIArgs
+		if incoming.Network.Modem73ControlPort > 0 {
+			merged.Network.Modem73ControlPort = incoming.Network.Modem73ControlPort
 		}
+		if incoming.Network.Modem73LANMode {
+			merged.Network.Modem73LANMode = incoming.Network.Modem73LANMode
+		}
+		if incoming.Network.Modem73BinaryPath != "" {
+			merged.Network.Modem73BinaryPath = incoming.Network.Modem73BinaryPath
+		}
+		// Modem73 audio
+		if incoming.Network.Modem73AudioDevice != "" {
+			merged.Network.Modem73AudioDevice = incoming.Network.Modem73AudioDevice
+		}
+		// Modem73 PTT
+		if incoming.Network.Modem73PTTMethod != "" {
+			merged.Network.Modem73PTTMethod = incoming.Network.Modem73PTTMethod
+		}
+		if incoming.Network.Modem73RigctlHost != "" {
+			merged.Network.Modem73RigctlHost = incoming.Network.Modem73RigctlHost
+		}
+		if incoming.Network.Modem73RigctlPort > 0 {
+			merged.Network.Modem73RigctlPort = incoming.Network.Modem73RigctlPort
+		}
+		if incoming.Network.Modem73HamlibModel != "" {
+			merged.Network.Modem73HamlibModel = incoming.Network.Modem73HamlibModel
+		}
+		if incoming.Network.Modem73HamlibDevice != "" {
+			merged.Network.Modem73HamlibDevice = incoming.Network.Modem73HamlibDevice
+		}
+		if incoming.Network.Modem73HamlibBaud > 0 {
+			merged.Network.Modem73HamlibBaud = incoming.Network.Modem73HamlibBaud
+		}
+		// Modem73 decoder
 		if incoming.Network.Modem73ModemType != "" {
 			merged.Network.Modem73ModemType = incoming.Network.Modem73ModemType
 		}
@@ -438,6 +469,17 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if incoming.Network.Modem73CodeRate != "" {
 			merged.Network.Modem73CodeRate = incoming.Network.Modem73CodeRate
+		}
+		// Modem73 advanced
+		if incoming.Network.Modem73Headless {
+			merged.Network.Modem73Headless = incoming.Network.Modem73Headless
+		}
+		if incoming.Network.Modem73ExtraArgs != "" {
+			merged.Network.Modem73ExtraArgs = incoming.Network.Modem73ExtraArgs
+		}
+		// Deprecated
+		if incoming.Network.Modem73CLIArgs != "" {
+			merged.Network.Modem73CLIArgs = incoming.Network.Modem73CLIArgs
 		}
 		if incoming.Sync.SyncInterval > 0 {
 			merged.Sync.SyncInterval = incoming.Sync.SyncInterval

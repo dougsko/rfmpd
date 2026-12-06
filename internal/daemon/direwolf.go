@@ -23,18 +23,6 @@ const (
 	defaultRestartDelayMax = 30 * time.Second
 )
 
-// RestartPolicy defines how Direwolf should be restarted after it exits.
-type RestartPolicy string
-
-const (
-	// RestartNever does not restart Direwolf after it exits.
-	RestartNever RestartPolicy = "never"
-	// RestartAlways restarts Direwolf after every exit.
-	RestartAlways RestartPolicy = "always"
-	// RestartOnFail restarts Direwolf only when it exits with an error.
-	RestartOnFail RestartPolicy = "on-failure"
-)
-
 // DirewolfManager manages the Direwolf process lifecycle.
 type DirewolfManager struct {
 	mu                   sync.Mutex
@@ -45,24 +33,18 @@ type DirewolfManager struct {
 	logChannel           chan string
 	doneChan             chan struct{}
 	logPipe              *io.PipeWriter
-	restartPolicy        RestartPolicy
 	restartCount         int
-	restartDelay         time.Duration
-	restartBackoff       float64
-	restartDelayMax      time.Duration
 	lastExitCode         int
 	lastExitCodeObtained bool
+	startedAt            time.Time
+	config               ModemConfig
 }
 
 // NewDirewolfManager creates a new DirewolfManager with default settings.
 func NewDirewolfManager() *DirewolfManager {
 	return &DirewolfManager{
-		logChannel:      make(chan string, 1024),
-		doneChan:        make(chan struct{}),
-		restartPolicy:   RestartNever,
-		restartDelay:    defaultRestartDelay,
-		restartBackoff:  defaultRestartBackoff,
-		restartDelayMax: defaultRestartDelayMax,
+		logChannel: make(chan string, 1024),
+		doneChan:   make(chan struct{}),
 	}
 }
 
@@ -141,17 +123,19 @@ func ValidateConfigContent(content string) error {
 	return scanner.Err()
 }
 
-// SetRestartPolicy sets the restart policy for Direwolf.
-// If the policy is RestartOnFail or RestartAlways, Direwolf will be
-// automatically restarted when it exits. Use RestartNever to disable
-// auto-restart.
-func (m *DirewolfManager) SetRestartPolicy(policy RestartPolicy, delay time.Duration, backoff float64, maxDelay time.Duration) {
+// SetConfig sets the modem configuration.
+func (m *DirewolfManager) SetConfig(config ModemConfig) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.restartPolicy = policy
-	m.restartDelay = delay
-	m.restartBackoff = backoff
-	m.restartDelayMax = maxDelay
+	m.config = config
+	return nil
+}
+
+// GetConfig returns the current modem configuration.
+func (m *DirewolfManager) GetConfig() ModemConfig {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.config
 }
 
 // IsRunning returns true if Direwolf is currently running.
@@ -175,28 +159,25 @@ func (m *DirewolfManager) LastExitCode() (int, bool) {
 	return m.lastExitCode, m.lastExitCodeObtained
 }
 
-// ReadConfig returns the contents of the current Direwolf config file.
-func ReadConfig() (string, string, error) {
-	path, err := DiscoverConfigFile()
-	if err != nil {
-		return "", "", err
-	}
+// GetStatus returns the current modem status.
+func (m *DirewolfManager) GetStatus() ModemStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", err
+	status := ModemStatus{
+		Running:       m.process != nil && m.cmd != nil && m.cmd.ProcessState == nil,
+		RestartCount:  m.restartCount,
+		LastExitCode:  m.lastExitCode,
+		LastExitError: "",
 	}
-
-	return path, string(data), nil
-}
-
-// WriteConfig writes content to the Direwolf config file.
-func WriteConfig(path, content string) error {
-	dir := filepath.Dir(path)
-	if dir != "" && dir != "." {
-		os.MkdirAll(dir, 0755)
+	if status.Running && m.process != nil {
+		status.PID = m.process.Pid
 	}
-	return os.WriteFile(path, []byte(content), 0644)
+	if !m.startedAt.IsZero() {
+		status.StartedAt = m.startedAt
+		status.Uptime = time.Since(m.startedAt)
+	}
+	return status
 }
 
 // LogChannel returns the channel for log streaming.
@@ -204,15 +185,31 @@ func (m *DirewolfManager) LogChannel() <-chan string {
 	return m.logChannel
 }
 
-// StartDirewolf starts Direwolf with the given config file.
-// Uses Go's exec.Command for process management with stdout/stderr to log file.
-// Supports optional auto-restart based on the configured restart policy.
-func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) {
+// Start starts the Direwolf process using the configured config.
+func (m *DirewolfManager) Start() error {
+	m.mu.Lock()
+	if m.process != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("Direwolf already running")
+	}
+	config := m.config
+	m.mu.Unlock()
+
+	var configPath string
+	if config.Direwolf != nil {
+		configPath = config.Direwolf.ConfigPath
+	}
+
+	return m.startWithConfig(configPath)
+}
+
+// startWithConfig is the internal start method with config path.
+func (m *DirewolfManager) startWithConfig(configPath string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if m.process != nil {
-		return nil, fmt.Errorf("Direwolf already running")
+		return fmt.Errorf("Direwolf already running")
 	}
 
 	// Resolve config path: fall back to discovered default if empty
@@ -220,23 +217,23 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 		var err error
 		configPath, err = DiscoverConfigFile()
 		if err != nil {
-			return nil, fmt.Errorf("no Direwolf config file found: %w", err)
+			return fmt.Errorf("no Direwolf config file found: %w", err)
 		}
 	}
 
 	// Set up log file
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	logDir := filepath.Join(home, ".local", "share", "rfmpd")
 	if err := os.MkdirAll(logDir, 0755); err != nil {
-		return nil, err
+		return err
 	}
 	m.logFilePath = filepath.Join(logDir, "direwolf.log")
 	f, err := os.OpenFile(m.logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	m.logFile = f
 
@@ -251,7 +248,7 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 	if err := cmd.Start(); err != nil {
 		f.Close()
 		pw.Close()
-		return nil, err
+		return err
 	}
 
 	// Store the pipe writer. The child still holds its inherited copy,
@@ -263,6 +260,8 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 	m.cmd = cmd
 	m.process = cmd.Process
 	m.doneChan = make(chan struct{})
+	m.startedAt = time.Now()
+	m.restartCount = 0
 
 	// Start goroutine to wait for process and handle cleanup.
 	// Wait() reaps the child process, preventing zombies.
@@ -293,11 +292,11 @@ func (m *DirewolfManager) StartDirewolf(configPath string) (*os.Process, error) 
 		}
 	}()
 
-	return m.process, nil
+	return nil
 }
 
 // waitForProcess waits for the process to exit using Go's built-in Wait().
-// After the process exits, it handles pipe cleanup and optional restart.
+// After the process exits, it handles pipe cleanup. No auto-restart (rfmpd owns lifecycle).
 func (m *DirewolfManager) waitForProcess() {
 	defer close(m.doneChan)
 
@@ -338,96 +337,15 @@ func (m *DirewolfManager) waitForProcess() {
 	} else {
 		m.logChannel <- fmt.Sprintf("Direwolf exited (exit code: %d)", m.lastExitCode)
 	}
-
-	// Handle auto-restart based on policy
-	go m.handleAutoRestart()
+	// No auto-restart - rfmpd owns the lifecycle
 }
 
-// handleAutoRestart optionally restarts Direwolf based on the configured policy.
-func (m *DirewolfManager) handleAutoRestart() {
-	m.mu.Lock()
-	policy := m.restartPolicy
-	count := m.restartCount
-	m.mu.Unlock()
-
-	switch policy {
-	case RestartNever:
-		// Do not restart - just exit
-		return
-	case RestartAlways:
-		// Always restart
-		count++ // will be used in the restart logic
-	case RestartOnFail:
-		// Restart only if exit code indicates failure
-		// A non-zero exit code typically means failure
-		if m.lastExitCode != 0 || !m.lastExitCodeObtained {
-			count++
-		} else {
-			// Zero exit code, don't restart
-			return
-		}
-	}
-
-	// Calculate restart delay with backoff
-	m.mu.Lock()
-	restartCount := m.restartCount + 1
-	delay := m.restartDelay
-	backoff := m.restartBackoff
-	maxDelay := m.restartDelayMax
-	m.mu.Unlock()
-
-	// Apply backoff
-	for i := 0; i < restartCount; i++ {
-		if maxDelay > 0 && delay >= maxDelay {
-			delay = maxDelay
-			break
-		}
-		next := time.Duration(float64(delay) * backoff)
-		if next <= delay {
-			if maxDelay > 0 {
-				delay = maxDelay
-			} else {
-				delay = next // would overflow, cap at max
-			}
-			break
-		}
-		delay = next
-	}
-
-	// Wait before restarting
-	select {
-	case <-time.After(delay):
-		// Continue to restart
-	case <-m.doneChan:
-		return // context cancelled, don't restart
-	}
-
-	// Increment restart count and restart
-	m.mu.Lock()
-	m.restartCount = restartCount
-	m.mu.Unlock()
-
-	// This is a bit tricky - we need to call StartDirewolf again
-	// but we've already locked. Let's just signal that restart is needed.
-	// The actual restart will be triggered by the caller.
-	m.logChannel <- fmt.Sprintf("Restarting Direwolf after %v (policy: %s, count: %d)", delay, policy, restartCount)
-}
-
-// StopDirewolf stops the running Direwolf process using Go's signal handling.
-func (m *DirewolfManager) StopDirewolf() error {
+// Stop stops the running Direwolf process.
+func (m *DirewolfManager) Stop() error {
 	m.mu.Lock()
 	if m.process == nil {
 		m.mu.Unlock()
 		return nil
-	}
-
-	// Close the pipe write end to signal EOF to the reader goroutine
-	// BEFORE sending SIGINT, so the reader goroutine can exit cleanly.
-	if m.logPipe != nil {
-		// Don't close here - let waitForProcess handle it after signal
-		// This prevents the "broken pipe" issue where the child gets SIGPIPE
-		// before it has finished writing its output.
-		// m.logPipe = nil // DO NOT close here
 	}
 
 	// Send SIGINT for graceful shutdown
@@ -454,9 +372,9 @@ func (m *DirewolfManager) StopDirewolf() error {
 	}
 }
 
-// RestartDirewolf stops and starts Direwolf with the given config.
-func (m *DirewolfManager) RestartDirewolf(configPath string) error {
-	if err := m.StopDirewolf(); err != nil {
+// Restart stops and starts Direwolf with the current config.
+func (m *DirewolfManager) Restart() error {
+	if err := m.Stop(); err != nil {
 		return err
 	}
 
@@ -473,6 +391,32 @@ func (m *DirewolfManager) RestartDirewolf(configPath string) error {
 	m.restartCount = 0
 	m.mu.Unlock()
 
-	_, err := m.StartDirewolf(configPath)
-	return err
+	return m.Start()
 }
+
+// ReadConfig returns the contents of the current Direwolf config file.
+func ReadConfig() (string, string, error) {
+	path, err := DiscoverConfigFile()
+	if err != nil {
+		return "", "", err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+
+	return path, string(data), nil
+}
+
+// WriteConfig writes content to the Direwolf config file.
+func WriteConfig(path, content string) error {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		os.MkdirAll(dir, 0755)
+	}
+	return os.WriteFile(path, []byte(content), 0644)
+}
+
+// Compile-time interface check
+var _ ModemManager = (*DirewolfManager)(nil)
