@@ -63,12 +63,14 @@ jobs:
       - name: Build arm64
         run: |
           GOARCH=arm64 GOOS=linux go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd-arm64 .
-          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-arm64.tar.gz" rfmpd-arm64 rfmp-display
+          GOARCH=arm64 GOOS=linux go build -ldflags="-s -w" -o rfmp-display-arm64 ./cmd/rfmp-display
+          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-arm64.tar.gz" rfmpd-arm64 rfmp-display-arm64
 
       - name: Build armv7
         run: |
           GOARCH=arm GOOS=linux GOARM=7 go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd-armv7 .
-          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-armv7.tar.gz" rfmpd-armv7 rfmp-display
+          GOARCH=arm GOOS=linux GOARM=7 go build -ldflags="-s -w" -o rfmp-display-armv7 ./cmd/rfmp-display
+          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-armv7.tar.gz" rfmpd-armv7 rfmp-display-armv7
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
