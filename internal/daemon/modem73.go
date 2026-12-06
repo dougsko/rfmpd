@@ -76,6 +76,7 @@ func DiscoverModem73Binary(explicitPath string) (string, error) {
 			suffix = "-" + arch
 		}
 		candidates = append(candidates,
+			filepath.Join(home, ".local", "bin", "modem73"+suffix),
 			filepath.Join(home, "bin", "modem73"+suffix),
 			filepath.Join(home, "modem73"+suffix),
 			filepath.Join(".", "modem73"+suffix),
@@ -271,7 +272,7 @@ func (m *Modem73Manager) buildCLIArgs(binary string, cfg *Modem73ModemConfig) []
 	if port <= 0 {
 		port = 8001
 	}
-	parts = append(parts, fmt.Sprintf("-p %d", port))
+	parts = append(parts, fmt.Sprintf("--port %d", port))
 
 	// Control port
 	controlPort := cfg.ControlPort
