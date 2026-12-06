@@ -66,4 +66,4 @@ curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/feature/direwolf-mana
 - **Port 8080 in use**: `pkill -f rfmpd; systemctl --user restart rfmpd`
 - **Direwolf not connecting**: Check `direwolf.conf` ADEVICE setting
 - **Audio issues**: Run `arecord -l` to verify audio device
-- **Direwolf config errors**: Check for invalid characters or missing directives
+- **Direwolf config errors**: Check for invalid characters or missing directives# Trigger workflow
