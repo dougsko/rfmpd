@@ -65,30 +65,39 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		}
 		client = network.NewModem73Client(host, port, cfg.Node.Callsign, cfg.Node.SSID, logger)
 
-		// Create and configure Modem73Manager with structured config
+		// Create and configure Modem73Manager with common + modem-specific config
 		modem73Mgr := NewModem73Manager()
 		modem73Config := ModemConfig{
-			BinaryPath: cfg.Network.Modem73BinaryPath,
-			ExtraArgs:  cfg.Network.Modem73ExtraArgs,
 			Modem73: &Modem73ModemConfig{
-				Host:           cfg.Network.Modem73Host,
-				Port:           cfg.Network.Modem73Port,
-				ControlPort:    cfg.Network.Modem73ControlPort,
-				LANMode:        cfg.Network.Modem73LANMode,
-				AudioDevice:    cfg.Network.Modem73AudioDevice,
-				PTTMethod:      cfg.Network.Modem73PTTMethod,
-				RigctlHost:     cfg.Network.Modem73RigctlHost,
-				RigctlPort:     cfg.Network.Modem73RigctlPort,
-				HamlibModel:    cfg.Network.Modem73HamlibModel,
-				HamlibDevice:   cfg.Network.Modem73HamlibDevice,
-				HamlibBaud:     cfg.Network.Modem73HamlibBaud,
-				ModemType:      cfg.Network.Modem73ModemType,
-				RobustMode:     cfg.Network.Modem73RobustMode,
-				MFSKMode:       cfg.Network.Modem73MFSKMode,
-				Modulation:     cfg.Network.Modem73Modulation,
-				CodeRate:       cfg.Network.Modem73CodeRate,
-				Headless:       cfg.Network.Modem73Headless,
-				ExtraArgs:      cfg.Network.Modem73ExtraArgs,
+				Common: config.ModemCommonConfig{
+					AudioDevice:  cfg.Network.AudioDevice,
+					PTTMethod:    cfg.Network.PTTMethod,
+					RigctlHost:   cfg.Network.RigctlHost,
+					RigctlPort:   cfg.Network.RigctlPort,
+					HamlibModel:  cfg.Network.HamlibModel,
+					HamlibDevice: cfg.Network.HamlibDevice,
+					HamlibBaud:   cfg.Network.HamlibBaud,
+					VOXFreq:      cfg.Network.VOXFreq,
+					VOXLead:      cfg.Network.VOXLead,
+					VOXTail:      cfg.Network.VOXTail,
+					ConfigPath:   cfg.Network.Modem73ConfigPath,
+					BinaryPath:   cfg.Network.Modem73BinaryPath,
+				},
+				Host:          cfg.Network.Modem73Host,
+				Port:          cfg.Network.Modem73Port,
+				ControlPort:   cfg.Network.Modem73ControlPort,
+				LANMode:       cfg.Network.Modem73LANMode,
+				ModemType:     cfg.Network.Modem73ModemType,
+				RobustMode:    cfg.Network.Modem73RobustMode,
+				MFSKMode:      cfg.Network.Modem73MFSKMode,
+				Modulation:    cfg.Network.Modem73Modulation,
+				CodeRate:      cfg.Network.Modem73CodeRate,
+				Headless:      cfg.Network.Modem73Headless,
+				ExtraArgs:     cfg.Network.Modem73ExtraArgs,
+				MFskRx:        cfg.Network.Modem73MFskRx,
+				OfdmRx:        cfg.Network.Modem73OfdmRx,
+				RobustRx:      cfg.Network.Modem73RobustRx,
+				Frag:          cfg.Network.Modem73Frag,
 			},
 		}
 		modem73Mgr.SetConfig(modem73Config)
@@ -99,26 +108,8 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			return nil, fmt.Errorf("failed to start Modem73: %w", err)
 		}
 
-		// Set control port and establish control connection
-		// Default to 8073 if not configured so Modem73 control
-		// works out of the box without explicit config.
-		mc, ok := client.(*network.Modem73Client)
-		if ok {
-			controlPort := cfg.Network.Modem73ControlPort
-			if controlPort <= 0 {
-				controlPort = 8073
-				cfg.Network.Modem73ControlPort = controlPort
-			}
-			mc.ControlPort = controlPort
-			go func() {
-				ctx := context.Background()
-				if err := mc.ControlConnect(ctx); err != nil {
-					logger.Warn("Could not connect to Modem73 control port", "port", controlPort, "err", err)
-				} else {
-					go mc.ControlRun(ctx)
-				}
-			}()
-		}
+		// Modem73 uses config file for all settings (like Direwolf).
+		// No control port connection needed.
 
 		timing := gosync.NewTiming(cfg.Timing.BaseDelay, cfg.Timing.Jitter)
 		fragmenter := protocol.NewFragmenter(cfg.Protocol.FragmentThreshold)
@@ -152,11 +143,23 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			logger,
 		)
 
-		// Create and configure DirewolfManager with structured config
+		// Create and configure DirewolfManager with common + modem-specific config
 		direwolfMgr := NewDirewolfManager()
 		direwolfConfig := ModemConfig{
 			Direwolf: &DirewolfModemConfig{
-				ConfigPath: cfg.Direwolf.ConfigPath,
+				Common: config.ModemCommonConfig{
+					AudioDevice:  cfg.Network.AudioDevice,
+					PTTMethod:    cfg.Network.PTTMethod,
+					RigctlHost:   cfg.Network.RigctlHost,
+					RigctlPort:   cfg.Network.RigctlPort,
+					HamlibModel:  cfg.Network.HamlibModel,
+					HamlibDevice: cfg.Network.HamlibDevice,
+					HamlibBaud:   cfg.Network.HamlibBaud,
+					VOXFreq:      cfg.Network.VOXFreq,
+					VOXLead:      cfg.Network.VOXLead,
+					VOXTail:      cfg.Network.VOXTail,
+					ConfigPath:   cfg.Network.DirewolfConfigPath,
+				},
 			},
 		}
 		direwolfMgr.SetConfig(direwolfConfig)

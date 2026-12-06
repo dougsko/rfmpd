@@ -23,13 +23,39 @@ type ModemConfig struct {
 }
 
 // DirewolfModemConfig holds Direwolf-specific configuration.
+// ModemCommonConfig holds settings common to both Direwolf and Modem73.
+// These are exposed in the unified UI and override the modem's config file.
+type ModemCommonConfig struct {
+	// Audio - ALSA device (e.g., "plughw:1,0")
+	AudioDevice string `yaml:"audio_device" json:"audio_device"`
+
+	// PTT Method: "none", "rigctl", "hamlib", "vox"
+	PTTMethod    string `yaml:"ptt_method" json:"ptt_method"`
+	RigctlHost   string `yaml:"rigctl_host" json:"rigctl_host"`
+	RigctlPort   int    `yaml:"rigctl_port" json:"rigctl_port"`
+	HamlibModel  string `yaml:"hamlib_model" json:"hamlib_model"`
+	HamlibDevice string `yaml:"hamlib_device" json:"hamlib_device"`
+	HamlibBaud   int    `yaml:"hamlib_baud" json:"hamlib_baud"`
+	VOXFreq      int    `yaml:"vox_freq" json:"vox_freq"`
+	VOXLead      int    `yaml:"vox_lead" json:"vox_lead"`
+	VOXTail      int    `yaml:"vox_tail" json:"vox_tail"`
+
+	// Modem-specific config file path
+	ConfigPath  string `yaml:"config_path" json:"config_path"`
+	BinaryPath  string `yaml:"binary_path" json:"binary_path"` // For Modem73 binary override
+}
+
 type DirewolfModemConfig struct {
-	ConfigPath string // Path to direwolf.conf
+	// Common settings (overrides direwolf.conf)
+	Common ModemCommonConfig `yaml:",inline" json:",inline"`
 }
 
 // Modem73ModemConfig holds Modem73-specific configuration.
 // All fields map 1:1 to CLI args; no raw CLI string needed.
 type Modem73ModemConfig struct {
+	// Common settings (overrides modem73 config file)
+	Common ModemCommonConfig `yaml:",inline" json:",inline"`
+
 	// Connection
 	Host        string // KISS TCP host (default 127.0.0.1)
 	Port        int    // KISS TCP port (default 8001)
@@ -37,23 +63,20 @@ type Modem73ModemConfig struct {
 	LANMode     bool   // Bind 0.0.0.0 instead of 127.0.0.1
 	BinaryPath  string // Path to Modem73 binary (optional, defaults to discovery)
 
-	// Audio
-	AudioDevice string // ALSA device (e.g., "plughw:0,0")
-
-	// PTT
-	PTTMethod    string // "none", "rigctl", "hamlib", "vox"
-	RigctlHost   string // For rigctl PTT
-	RigctlPort   int    // For rigctl PTT
-	HamlibModel  string // For hamlib PTT (model number as string)
-	HamlibDevice string // For hamlib PTT (e.g., "/dev/ttyACM0")
-	HamlibBaud   int    // For hamlib PTT (0 = default)
-
 	// Decoder (sent via set_config on control port after start)
 	ModemType  string // "auto", "ofdm", "robust", "mfsk"
 	RobustMode int    // 0 or 1
 	MFSKMode   int    // 0, 4, 8, 16, 32
 	Modulation string // "bpsk", "qpsk", "8psk", "16qam"
-	CodeRate   string // "1/2", "2/3", "3/4"
+	CodeRate   string // "1/2", "2/3", "3/4", "5/6"
+
+	// RX Decoders
+	MFskRx   bool // Enable MFSK RX decoder
+	OfdmRx   bool // Enable OFDM RX decoder
+	RobustRx bool // Enable ROBUST RX decoder
+
+	// Fragmentation
+	Frag bool // Enable packet fragmentation/reassembly
 
 	// Advanced
 	Headless   bool   // Run in headless mode
@@ -98,7 +121,24 @@ type NetworkConfig struct {
 	// ModemType selects which modem rfmpd uses: "direwolf" (default) or "modem73"
 	ModemType string `yaml:"modem_type" json:"modem_type,omitempty"`
 
-	// Modem73 settings (used when modem_type is "modem73")
+	// Common modem settings (apply to both Direwolf and Modem73)
+	// These override the respective modem's config file
+	AudioDevice string `yaml:"audio_device" json:"audio_device,omitempty"`
+	PTTMethod   string `yaml:"ptt_method" json:"ptt_method,omitempty"`   // "none", "rigctl", "hamlib", "vox"
+	RigctlHost  string `yaml:"rigctl_host" json:"rigctl_host,omitempty"`
+	RigctlPort  int    `yaml:"rigctl_port" json:"rigctl_port,omitempty"`
+	HamlibModel string `yaml:"hamlib_model" json:"hamlib_model,omitempty"`
+	HamlibDevice string `yaml:"hamlib_device" json:"hamlib_device,omitempty"`
+	HamlibBaud  int    `yaml:"hamlib_baud" json:"hamlib_baud,omitempty"`
+	VOXFreq     int    `yaml:"vox_freq" json:"vox_freq,omitempty"`
+	VOXLead     int    `yaml:"vox_lead" json:"vox_lead,omitempty"`
+	VOXTail     int    `yaml:"vox_tail" json:"vox_tail,omitempty"`
+
+	// Modem-specific config file paths
+	DirewolfConfigPath string `yaml:"direwolf_config_path" json:"direwolf_config_path,omitempty"`
+	Modem73ConfigPath  string `yaml:"modem73_config_path" json:"modem73_config_path,omitempty"`
+
+	// Modem73-specific settings (only used when modem_type is "modem73")
 	// Connection
 	Modem73Host        string `yaml:"modem73_host" json:"modem73_host,omitempty"`
 	Modem73Port        int    `yaml:"modem73_port" json:"modem73_port,omitempty"`                 // KISS data port (default 8001)
@@ -106,23 +146,20 @@ type NetworkConfig struct {
 	Modem73LANMode     bool   `yaml:"modem73_lan_mode" json:"modem73_lan_mode,omitempty"`
 	Modem73BinaryPath  string `yaml:"modem73_binary_path" json:"modem73_binary_path,omitempty"`   // Path to the Modem73 binary (optional, defaults to discovery)
 
-	// Audio
-	Modem73AudioDevice string `yaml:"modem73_audio_device" json:"modem73_audio_device,omitempty"` // ALSA device (e.g., "plughw:0,0")
-
-	// PTT
-	Modem73PTTMethod    string `yaml:"modem73_ptt_method" json:"modem73_ptt_method,omitempty"`     // "none", "rigctl", "hamlib", "vox"
-	Modem73RigctlHost   string `yaml:"modem73_rigctl_host" json:"modem73_rigctl_host,omitempty"`
-	Modem73RigctlPort   int    `yaml:"modem73_rigctl_port" json:"modem73_rigctl_port,omitempty"`
-	Modem73HamlibModel  string `yaml:"modem73_hamlib_model" json:"modem73_hamlib_model,omitempty"`
-	Modem73HamlibDevice string `yaml:"modem73_hamlib_device" json:"modem73_hamlib_device,omitempty"`
-	Modem73HamlibBaud   int    `yaml:"modem73_hamlib_baud" json:"modem73_hamlib_baud,omitempty"`
-
 	// Decoder (sent via set_config on control port after start)
 	Modem73ModemType   string `yaml:"modem73_modem_type" json:"modem73_modem_type,omitempty"`     // "auto", "ofdm", "robust", "mfsk"
 	Modem73RobustMode  int    `yaml:"modem73_robust_mode" json:"modem73_robust_mode,omitempty"`   // 0 or 1
 	Modem73MFSKMode    int    `yaml:"modem73_mfsk_mode" json:"modem73_mfsk_mode,omitempty"`       // 0, 4, 8, 16, 32
 	Modem73Modulation  string `yaml:"modem73_modulation" json:"modem73_modulation,omitempty"`     // "bpsk", "qpsk", "8psk", "16qam"
-	Modem73CodeRate    string `yaml:"modem73_code_rate" json:"modem73_code_rate,omitempty"`       // "1/2", "2/3", "3/4"
+	Modem73CodeRate    string `yaml:"modem73_code_rate" json:"modem73_code_rate,omitempty"`       // "1/2", "2/3", "3/4", "5/6"
+
+	// RX Decoders
+	Modem73MFskRx   bool `yaml:"modem73_mfsk_rx" json:"modem73_mfsk_rx,omitempty"`
+	Modem73OfdmRx   bool `yaml:"modem73_ofdm_rx" json:"modem73_ofdm_rx,omitempty"`
+	Modem73RobustRx bool `yaml:"modem73_robust_rx" json:"modem73_robust_rx,omitempty"`
+
+	// Fragmentation
+	Modem73Frag bool `yaml:"modem73_frag" json:"modem73_frag,omitempty"`
 
 	// Advanced
 	Modem73Headless   bool   `yaml:"modem73_headless" json:"modem73_headless,omitempty"`
@@ -182,14 +219,23 @@ func DefaultConfig() *Config {
 			ReconnectInterval:   5,
 			OfflineMode:         false,
 			ModemType:           "direwolf",
+			// Common modem settings
+			AudioDevice:         "",
+			PTTMethod:           "none",
+			RigctlHost:          "localhost",
+			RigctlPort:          4532,
+			HamlibBaud:          0,
+			VOXFreq:             1200,
+			VOXLead:             550,
+			VOXTail:             500,
+			// Config file paths
+			DirewolfConfigPath:  "",
+			Modem73ConfigPath:   "",
+			// Modem73-specific
 			Modem73Host:         "127.0.0.1",
 			Modem73Port:         8001,
 			Modem73ControlPort:  8073,
 			Modem73LANMode:      false,
-			Modem73PTTMethod:    "none",
-			Modem73RigctlHost:   "localhost",
-			Modem73RigctlPort:   4532,
-			Modem73HamlibBaud:   0,
 			Modem73ModemType:    "auto",
 			Modem73RobustMode:   0,
 			Modem73MFSKMode:     0,

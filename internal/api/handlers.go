@@ -415,7 +415,46 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if incoming.Network.ModemType != "" {
 			merged.Network.ModemType = incoming.Network.ModemType
 		}
-		// Modem73 connection
+		// Common modem settings (apply to both Direwolf and Modem73)
+		if incoming.Network.AudioDevice != "" {
+			merged.Network.AudioDevice = incoming.Network.AudioDevice
+		}
+		if incoming.Network.PTTMethod != "" {
+			merged.Network.PTTMethod = incoming.Network.PTTMethod
+		}
+		if incoming.Network.RigctlHost != "" {
+			merged.Network.RigctlHost = incoming.Network.RigctlHost
+		}
+		if incoming.Network.RigctlPort > 0 {
+			merged.Network.RigctlPort = incoming.Network.RigctlPort
+		}
+		if incoming.Network.HamlibModel != "" {
+			merged.Network.HamlibModel = incoming.Network.HamlibModel
+		}
+		if incoming.Network.HamlibDevice != "" {
+			merged.Network.HamlibDevice = incoming.Network.HamlibDevice
+		}
+		if incoming.Network.HamlibBaud > 0 {
+			merged.Network.HamlibBaud = incoming.Network.HamlibBaud
+		}
+		if incoming.Network.VOXFreq > 0 {
+			merged.Network.VOXFreq = incoming.Network.VOXFreq
+		}
+		if incoming.Network.VOXLead > 0 {
+			merged.Network.VOXLead = incoming.Network.VOXLead
+		}
+		if incoming.Network.VOXTail > 0 {
+			merged.Network.VOXTail = incoming.Network.VOXTail
+		}
+		// Config file paths
+		if incoming.Network.DirewolfConfigPath != "" {
+			merged.Network.DirewolfConfigPath = incoming.Network.DirewolfConfigPath
+		}
+		if incoming.Network.Modem73ConfigPath != "" {
+			merged.Network.Modem73ConfigPath = incoming.Network.Modem73ConfigPath
+		}
+
+	// Modem73-specific settings
 		if incoming.Network.Modem73Host != "" {
 			merged.Network.Modem73Host = incoming.Network.Modem73Host
 		}
@@ -430,29 +469,6 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if incoming.Network.Modem73BinaryPath != "" {
 			merged.Network.Modem73BinaryPath = incoming.Network.Modem73BinaryPath
-		}
-		// Modem73 audio
-		if incoming.Network.Modem73AudioDevice != "" {
-			merged.Network.Modem73AudioDevice = incoming.Network.Modem73AudioDevice
-		}
-		// Modem73 PTT
-		if incoming.Network.Modem73PTTMethod != "" {
-			merged.Network.Modem73PTTMethod = incoming.Network.Modem73PTTMethod
-		}
-		if incoming.Network.Modem73RigctlHost != "" {
-			merged.Network.Modem73RigctlHost = incoming.Network.Modem73RigctlHost
-		}
-		if incoming.Network.Modem73RigctlPort > 0 {
-			merged.Network.Modem73RigctlPort = incoming.Network.Modem73RigctlPort
-		}
-		if incoming.Network.Modem73HamlibModel != "" {
-			merged.Network.Modem73HamlibModel = incoming.Network.Modem73HamlibModel
-		}
-		if incoming.Network.Modem73HamlibDevice != "" {
-			merged.Network.Modem73HamlibDevice = incoming.Network.Modem73HamlibDevice
-		}
-		if incoming.Network.Modem73HamlibBaud > 0 {
-			merged.Network.Modem73HamlibBaud = incoming.Network.Modem73HamlibBaud
 		}
 		// Modem73 decoder
 		if incoming.Network.Modem73ModemType != "" {
@@ -477,6 +493,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if incoming.Network.Modem73ExtraArgs != "" {
 			merged.Network.Modem73ExtraArgs = incoming.Network.Modem73ExtraArgs
 		}
+		// Modem73 RX Decoders
+		merged.Network.Modem73MFskRx = incoming.Network.Modem73MFskRx
+		merged.Network.Modem73OfdmRx = incoming.Network.Modem73OfdmRx
+		merged.Network.Modem73RobustRx = incoming.Network.Modem73RobustRx
+		// Modem73 Fragmentation
+		merged.Network.Modem73Frag = incoming.Network.Modem73Frag
 		// Deprecated
 		if incoming.Network.Modem73CLIArgs != "" {
 			merged.Network.Modem73CLIArgs = incoming.Network.Modem73CLIArgs
