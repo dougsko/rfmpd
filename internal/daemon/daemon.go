@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/api"
@@ -671,60 +672,173 @@ func (d *Daemon) IsConnected() bool {
 	return d.NetworkClient.IsConnected()
 }
 
+// ReleaseAsset represents a GitHub release asset.
+type ReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
+// GitHubRelease represents a GitHub release response.
+type GitHubRelease struct {
+	TagName     string        `json:"tag_name"`
+	Name        string        `json:"name"`
+	Body        string        `json:"body"`
+	PublishedAt string        `json:"published_at"`
+	Assets      []ReleaseAsset `json:"assets"`
+}
+
+// platformName returns the platform name used in release assets for the current architecture.
+func platformName() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "amd64"
+	case "arm64":
+		return "arm64"
+	case "arm":
+		return "armv7"
+	default:
+		return runtime.GOARCH
+	}
+}
+
+// binaryName returns the binary name inside the release archive for the current architecture.
+func binaryName() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "rfmpd-amd64"
+	case "arm64":
+		return "rfmpd-arm64"
+	case "arm":
+		return "rfmpd-armv7"
+	default:
+		return "rfmpd"
+	}
+}
+
+// displayBinaryName returns the display binary name inside the release archive.
+func displayBinaryName() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "rfmp-display-amd64"
+	case "arm64":
+		return "rfmp-display-arm64"
+	case "arm":
+		return "rfmp-display-armv7"
+	default:
+		return "rfmp-display"
+	}
+}
+
+// getGitHubToken returns a GitHub token from environment if available.
+func getGitHubToken() string {
+	return os.Getenv("GITHUB_TOKEN")
+}
+
+// doGitHubRequest makes an authenticated request to GitHub API with retries.
+func (d *Daemon) doGitHubRequest(url string) (*http.Response, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return nil, fmt.Errorf("create request: %w", err)
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "rfmpd-update-checker")
+		
+		if token := getGitHubToken(); token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			d.Logger.Warn("GitHub API request failed, retrying", "attempt", attempt, "error", err)
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			continue
+		}
+
+		if resp.StatusCode == 403 {
+			// Rate limited - check headers
+			resetTime := resp.Header.Get("X-RateLimit-Reset")
+			resp.Body.Close()
+			if resetTime != "" {
+				d.Logger.Warn("GitHub API rate limited", "reset", resetTime)
+			}
+			lastErr = fmt.Errorf("rate limited (status 403)")
+			time.Sleep(5 * time.Second)
+			continue
+		}
+
+		if resp.StatusCode != 200 {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			lastErr = fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(body))
+			if resp.StatusCode >= 500 {
+				// Retry on server errors
+				time.Sleep(time.Duration(attempt) * 2 * time.Second)
+				continue
+			}
+			return nil, lastErr
+		}
+
+		return resp, nil
+	}
+
+	return nil, fmt.Errorf("after 3 attempts: %w", lastErr)
+}
+
 // GetLatestRelease calls the GitHub API to get information about the latest release.
 func (d *Daemon) GetLatestRelease() *api.ReleaseInfo {
-	req, err := http.NewRequest("GET", "https://api.github.com/repos/dougsko/rfmpd/releases/latest", nil)
-	if err != nil {
-		d.Logger.Error("Failed to create GitHub API request", "error", err)
-		return nil
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "rfmpd-update-checker")
+	const repoURL = "https://api.github.com/repos/dougsko/rfmpd/releases/latest"
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := d.doGitHubRequest(repoURL)
 	if err != nil {
-		d.Logger.Error("GitHub API request failed", "error", err)
+		d.Logger.Error("Failed to get latest release", "error", err)
 		return nil
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != 200 {
-		d.Logger.Error("GitHub API returned non-200", "status", resp.StatusCode)
-		return nil
-	}
-
-	var release struct {
-		TagName     string `json:"tag_name"`
-		Name        string `json:"name"`
-		Body        string `json:"body"`
-		PublishedAt string `json:"published_at"`
-		Assets      []struct {
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-
+	var release GitHubRelease
 	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
 		d.Logger.Error("Failed to decode GitHub release response", "error", err)
 		return nil
 	}
 
-	// Find the matching asset for current architecture
-	arch := runtime.GOARCH
-	// Normalize arm variants
-	if arch == "arm" {
-		arch = "armv7"
+	if len(release.Assets) == 0 {
+		d.Logger.Error("No assets found in release", "tag", release.TagName)
+		return nil
 	}
 
-	downloadURL := ""
+	// Find the matching asset for current platform
+	targetPlatform := platformName()
+	expectedAssetName := fmt.Sprintf("rfmpd-%s-linux-%s.tar.gz", strings.TrimPrefix(release.TagName, "v"), targetPlatform)
+	
+	var downloadURL string
 	for _, asset := range release.Assets {
-		if strings.Contains(asset.BrowserDownloadURL, arch) {
+		if asset.Name == expectedAssetName {
 			downloadURL = asset.BrowserDownloadURL
+			d.Logger.Debug("Found matching release asset", "asset", asset.Name, "platform", targetPlatform)
 			break
 		}
 	}
-	if downloadURL == "" && len(release.Assets) > 0 {
-		downloadURL = release.Assets[0].BrowserDownloadURL
+
+	// Fallback: try to match by platform in URL
+	if downloadURL == "" {
+		for _, asset := range release.Assets {
+			if strings.Contains(asset.Name, targetPlatform) && strings.HasSuffix(asset.Name, ".tar.gz") {
+				downloadURL = asset.BrowserDownloadURL
+				d.Logger.Debug("Found fallback release asset", "asset", asset.Name)
+				break
+			}
+		}
+	}
+
+	if downloadURL == "" {
+		d.Logger.Error("No matching release asset found for platform", "platform", targetPlatform, "available_assets", release.Assets)
+		return nil
 	}
 
 	return &api.ReleaseInfo{
@@ -736,100 +850,213 @@ func (d *Daemon) GetLatestRelease() *api.ReleaseInfo {
 	}
 }
 
+// UpdateResult contains the result of an update operation.
+type UpdateResult struct {
+	Success      bool
+	Version      string
+	Error        string
+	RestartNeeded bool
+}
+
 // UpdateToLatestRelease downloads and installs the latest release binaries.
 func (d *Daemon) UpdateToLatestRelease() error {
+	result := d.performUpdate()
+	if result.Error != "" {
+		return fmt.Errorf("%s", result.Error)
+	}
+	return nil
+}
+
+// performUpdate does the actual update work and returns detailed result.
+func (d *Daemon) performUpdate() UpdateResult {
 	latest := d.GetLatestRelease()
 	if latest == nil || latest.DownloadURL == "" {
-		return fmt.Errorf("could not get latest release download URL")
+		return UpdateResult{Error: "could not get latest release download URL"}
 	}
 
-	resp, err := http.Get(latest.DownloadURL)
-	if err != nil {
-		return fmt.Errorf("failed to download release: %w", err)
+	d.Logger.Info("Downloading release", "version", latest.Version, "url", latest.DownloadURL)
+
+	// Download with retries
+	var resp *http.Response
+	var err error
+	for attempt := 1; attempt <= 3; attempt++ {
+		resp, err = http.Get(latest.DownloadURL)
+		if err != nil {
+			d.Logger.Warn("Download failed, retrying", "attempt", attempt, "error", err)
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			continue
+		}
+		if resp.StatusCode != 200 {
+			resp.Body.Close()
+			d.Logger.Warn("Download returned non-200, retrying", "attempt", attempt, "status", resp.StatusCode)
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			continue
+		}
+		break
+	}
+	if err != nil || resp == nil {
+		return UpdateResult{Error: fmt.Sprintf("failed to download release after retries: %v", err)}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("failed to download release: HTTP %d", resp.StatusCode)
+		return UpdateResult{Error: fmt.Sprintf("failed to download release: HTTP %d", resp.StatusCode)}
 	}
 
 	// Create temp directory
 	tempDir := filepath.Join(os.TempDir(), "rfmpd-update")
 	os.RemoveAll(tempDir)
 	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		return fmt.Errorf("failed to create temp directory: %w", err)
+		return UpdateResult{Error: fmt.Sprintf("failed to create temp directory: %v", err)}
 	}
+	defer os.RemoveAll(tempDir)
 
-	// Download tarball
+	// Download tarball with progress
 	archive := filepath.Join(tempDir, "release.tar.gz")
 	f, err := os.Create(archive)
 	if err != nil {
-		return fmt.Errorf("failed to create archive file: %w", err)
+		return UpdateResult{Error: fmt.Sprintf("failed to create archive file: %v", err)}
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		return fmt.Errorf("failed to copy download: %w", err)
-	}
+
+	// Copy with progress logging
+	written, err := io.Copy(f, resp.Body)
 	f.Close()
+	if err != nil {
+		return UpdateResult{Error: fmt.Sprintf("failed to copy download: %v", err)}
+	}
+	d.Logger.Info("Downloaded release archive", "bytes", written)
+
+	// Verify download size matches expected
+	if resp.ContentLength > 0 && written != resp.ContentLength {
+		d.Logger.Warn("Download size mismatch", "expected", resp.ContentLength, "got", written)
+	}
 
 	// Extract archive
 	extractDir := filepath.Join(tempDir, "release")
 	if err := os.MkdirAll(extractDir, 0755); err != nil {
-		return fmt.Errorf("failed to create extract directory: %w", err)
+		return UpdateResult{Error: fmt.Sprintf("failed to create extract directory: %v", err)}
 	}
+
 	cmd := exec.Command("tar", "-xzf", archive, "-C", extractDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to extract archive: %w\noutput: %s", err, string(out))
+		return UpdateResult{Error: fmt.Sprintf("failed to extract archive: %v\noutput: %s", err, string(out))}
 	}
 
-	// Replace binaries
+	// Verify extracted binaries exist
+	rfmpdSrc := filepath.Join(extractDir, binaryName())
+	rfmpdDisplaySrc := filepath.Join(extractDir, displayBinaryName())
+
+	if _, err := os.Stat(rfmpdSrc); err != nil {
+		// List what we actually got for debugging
+		entries, _ := os.ReadDir(extractDir)
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		return UpdateResult{Error: fmt.Sprintf("rfmpd binary not found in archive (expected %s, found %v)", binaryName(), names)}
+	}
+
+	if _, err := os.Stat(rfmpdDisplaySrc); err != nil {
+		d.Logger.Warn("rfmp-display binary not found in archive, skipping", "expected", displayBinaryName())
+	}
+
+	// Get current executable path
 	currentExe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return UpdateResult{Error: fmt.Sprintf("failed to get executable path: %v", err)}
 	}
 
-	// Determine the binary name based on current architecture
-	binName := "rfmpd"
-	if runtime.GOARCH == "arm" {
-		binName = "rfmpd-armv7"
-	} else if runtime.GOARCH == "arm64" {
-		binName = "rfmpd-arm64"
+	// Resolve symlinks to get actual binary path
+	currentExe, err = filepath.EvalSymlinks(currentExe)
+	if err != nil {
+		return UpdateResult{Error: fmt.Sprintf("failed to resolve executable path: %v", err)}
 	}
 
-	rfmpdSrc := filepath.Join(extractDir, binName)
-	rfmpdDisplaySrc := filepath.Join(extractDir, "rfmp-display")
+	// Backup current binary before replacing
+	backupExe := currentExe + ".bak"
+	if err := os.Rename(currentExe, backupExe); err != nil {
+		return UpdateResult{Error: fmt.Sprintf("failed to backup current binary: %v", err)}
+	}
 
-	// Copy rfmpd binary using temp file + rename to avoid "text file busy"
+	// Replace rfmpd binary
 	rfmpdData, err := os.ReadFile(rfmpdSrc)
 	if err != nil {
-		return fmt.Errorf("failed to read new rfmpd binary: %w", err)
-	}
-	tmpExe := currentExe + ".tmp"
-	if err := os.WriteFile(tmpExe, rfmpdData, 0755); err != nil {
-		return fmt.Errorf("failed to write temp rfmpd binary: %w", err)
-	}
-	if err := os.Rename(tmpExe, currentExe); err != nil {
-		return fmt.Errorf("failed to rename rfmpd binary: %w", err)
+		// Restore backup on failure
+		os.Rename(backupExe, currentExe)
+		return UpdateResult{Error: fmt.Sprintf("failed to read new rfmpd binary: %v", err)}
 	}
 
-	// Copy rfmp-display binary using temp file + rename
-	rfmpdDisplayData, err := os.ReadFile(rfmpdDisplaySrc)
-	if err != nil {
-		return fmt.Errorf("failed to read new rfmp-display binary: %w", err)
+	if err := os.WriteFile(currentExe, rfmpdData, 0755); err != nil {
+		os.Rename(backupExe, currentExe)
+		return UpdateResult{Error: fmt.Sprintf("failed to write new rfmpd binary: %v", err)}
 	}
+
+	// Verify new binary is executable
+	if err := os.Chmod(currentExe, 0755); err != nil {
+		os.Rename(backupExe, currentExe)
+		return UpdateResult{Error: fmt.Sprintf("failed to set permissions on new binary: %v", err)}
+	}
+
+	// Replace rfmp-display binary if it exists
 	displayPath := filepath.Join(filepath.Dir(currentExe), "rfmp-display")
-	tmpDisplay := displayPath + ".tmp"
-	if err := os.WriteFile(tmpDisplay, rfmpdDisplayData, 0755); err != nil {
-		return fmt.Errorf("failed to write temp rfmp-display binary: %w", err)
-	}
-	if err := os.Rename(tmpDisplay, displayPath); err != nil {
-		return fmt.Errorf("failed to rename rfmp-display binary: %w", err)
+	if _, err := os.Stat(rfmpdDisplaySrc); err == nil {
+		rfmpdDisplayData, err := os.ReadFile(rfmpdDisplaySrc)
+		if err != nil {
+			d.Logger.Warn("Failed to read new rfmp-display binary", "error", err)
+		} else {
+			// Backup display binary
+			displayBackup := displayPath + ".bak"
+			os.Rename(displayPath, displayBackup)
+			
+			if err := os.WriteFile(displayPath, rfmpdDisplayData, 0755); err != nil {
+				d.Logger.Warn("Failed to write new rfmp-display binary", "error", err)
+				os.Rename(displayBackup, displayPath)
+			} else {
+				os.Chmod(displayPath, 0755)
+			}
+		}
 	}
 
-	// Cleanup temp dir
-	os.RemoveAll(tempDir)
+	// Clean up backups on success
+	os.Remove(backupExe)
+	os.Remove(displayPath + ".bak")
 
-	return nil
+	d.Logger.Info("Update completed successfully", "version", latest.Version)
+	return UpdateResult{Success: true, Version: latest.Version, RestartNeeded: true}
+}
+
+// RestartService attempts to restart the rfmpd service.
+func (d *Daemon) RestartService() error {
+	d.Logger.Info("Attempting to restart rfmpd service")
+
+	// Try systemctl restart (works for both system and user services with --user)
+	commands := [][]string{
+		{"systemctl", "restart", "rfmpd"},
+		{"systemctl", "--user", "restart", "rfmpd"},
+	}
+
+	var lastErr error
+	for _, cmd := range commands {
+		d.Logger.Debug("Trying restart command", "cmd", cmd)
+		if err := exec.Command(cmd[0], cmd[1:]...).Run(); err == nil {
+			d.Logger.Info("Service restarted successfully", "cmd", cmd)
+			return nil
+		} else {
+			lastErr = err
+			d.Logger.Debug("Restart command failed", "cmd", cmd, "error", err)
+		}
+	}
+	d.Logger.Info("All systemctl restart attempts failed", "last_error", lastErr)
+
+	// Fallback: self-restart by re-executing
+	d.Logger.Info("systemctl restart failed, attempting self-restart")
+	currentExe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("failed to get executable path for restart: %w", err)
+	}
+
+	// Use syscall.Exec to replace current process
+	return syscall.Exec(currentExe, os.Args, os.Environ())
 }
 
 func (d *Daemon) GetDB() interface{} {

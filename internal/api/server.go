@@ -39,6 +39,7 @@ type DaemonInterface interface {
 	// Update management
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
+	RestartService() error
 }
 
 // ReleaseInfo holds info about a GitHub release.

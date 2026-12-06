@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
@@ -592,23 +591,32 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
-	if err := s.daemon.UpdateToLatestRelease(); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return
-	}
-
+	// Start update in background to avoid timeout
 	go func() {
+		// Give HTTP response time to send
+		time.Sleep(100 * time.Millisecond)
+		
+		// Call the daemon's update which does the heavy lifting
+		if err := s.daemon.UpdateToLatestRelease(); err != nil {
+			s.logger.Error("Update failed", "error", err)
+			return
+		}
+		
+		// Small delay before restart
 		time.Sleep(500 * time.Millisecond)
-
-		cmd := exec.Command("systemctl", "restart", "rfmpd")
-		if err := cmd.Run(); err != nil {
-			exe, _ := os.Executable()
-			syscall.Exec(exe, os.Args, os.Environ())
-			os.Exit(0)
+		
+		// Attempt to restart the service
+		if err := s.daemon.RestartService(); err != nil {
+			s.logger.Error("Failed to restart service after update", "error", err)
+			// If self-restart fails, the process will exit
+			os.Exit(1)
 		}
 	}()
 
-	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Update installed. Service will restart."})
+	writeJSON(w, 200, map[string]string{
+		"status":  "installing",
+		"message": "Update downloaded and installed. Service will restart shortly.",
+	})
 }
 
 // System info endpoints (generic hardware info, not modem-specific)

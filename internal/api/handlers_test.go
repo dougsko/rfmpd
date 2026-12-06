@@ -90,6 +90,10 @@ func (m *mockDaemon) UpdateToLatestRelease() error {
 	return nil
 }
 
+func (m *mockDaemon) RestartService() error {
+	return nil
+}
+
 type mockDB struct {
 	messages    []map[string]interface{}
 	channels    []map[string]interface{}
