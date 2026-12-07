@@ -1,14 +1,14 @@
-name: Release
+name: Version Bump and Release
+
 on:
   push:
     branches: [ main ]
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  version-bump-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -24,22 +24,29 @@ jobs:
       - name: Get current version
         id: get_version
         run: |
+          # Get latest tag or fallback
           if git describe --tags --abbrev=0 2>/dev/null; then
             TAG=$(git describe --tags --abbrev=0)
           else
             TAG=v0.0.0
           fi
           echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
+          # Extract version (strip 'v')
           VERSION="${TAG#v}"
           MAJOR=$(echo $VERSION | cut -d. -f1)
           MINOR=$(echo $VERSION | cut -d. -f2)
           PATCH=$(echo $VERSION | cut -d. -f3)
+
+          # Increment patch
           NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+
           echo "version=${NEW_VERSION}" >> $GITHUB_OUTPUT
           echo "tag=v${NEW_VERSION}" >> $GITHUB_OUTPUT
 
       - name: Update VERSION file
-        run: echo "${{ steps.get_version.outputs.version }}" > VERSION
+        run: |
+          echo "${{ steps.get_version.outputs.version }}" > VERSION
 
       - name: Commit version bump
         run: |
@@ -56,21 +63,19 @@ jobs:
 
       - name: Build amd64
         run: |
-          go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd-amd64 .
-          go build -ldflags="-s -w" -o rfmp-display-amd64 ./cmd/rfmp-display
-          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-amd64.tar.gz" rfmpd-amd64 rfmp-display-amd64
+          go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd .
+          go build -ldflags="-s -w" -o rfmp-display ./cmd/rfmp-display
+          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-amd64.tar.gz" rfmpd rfmp-display
 
       - name: Build arm64
         run: |
           GOARCH=arm64 GOOS=linux go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd-arm64 .
-          GOARCH=arm64 GOOS=linux go build -ldflags="-s -w" -o rfmp-display-arm64 ./cmd/rfmp-display
-          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-arm64.tar.gz" rfmpd-arm64 rfmp-display-arm64
+          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-arm64.tar.gz" rfmpd-arm64 rfmp-display
 
       - name: Build armv7
         run: |
           GOARCH=arm GOOS=linux GOARM=7 go build -ldflags="-s -w -X main.version=${{ steps.get_version.outputs.version }}" -o rfmpd-armv7 .
-          GOARCH=arm GOOS=linux GOARM=7 go build -ldflags="-s -w" -o rfmp-display-armv7 ./cmd/rfmp-display
-          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-armv7.tar.gz" rfmpd-armv7 rfmp-display-armv7
+          tar -czf "rfmpd-${{ steps.get_version.outputs.version }}-linux-armv7.tar.gz" rfmpd-armv7 rfmp-display
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

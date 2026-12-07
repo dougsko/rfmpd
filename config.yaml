@@ -2,8 +2,8 @@ node:
     callsign: K3DEP
     ssid: 1
 network:
-    kiss_host: 127.0.0.1
-    kiss_port: 8001
+    direwolf_host: 127.0.0.1
+    direwolf_port: 8001
     reconnect_interval: 5
     offline_mode: false
 protocol:

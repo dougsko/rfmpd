@@ -9,7 +9,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config holds all rfmpd configuration.
 type Config struct {
 	Node     NodeConfig     `yaml:"node" json:"node"`
 	Network  NetworkConfig  `yaml:"network" json:"network"`
@@ -19,6 +18,7 @@ type Config struct {
 	Storage  StorageConfig  `yaml:"storage" json:"storage"`
 	API      APIConfig      `yaml:"api" json:"api"`
 	Logging  LoggingConfig  `yaml:"logging" json:"logging"`
+	Direwolf DirewolfConfig `yaml:"direwolf" json:"direwolf"`
 
 	LoadedFrom string `yaml:"-" json:"-"`
 }
@@ -29,11 +29,10 @@ type NodeConfig struct {
 }
 
 type NetworkConfig struct {
-	// KISS connection settings (works with any KISS-compatible modem)
-	KISSHost        string `yaml:"kiss_host" json:"kiss_host"`               // Default: 127.0.0.1
-	KISSPort        int    `yaml:"kiss_port" json:"kiss_port"`               // Default: 8001
-	ReconnectInterval int  `yaml:"reconnect_interval" json:"reconnect_interval"` // Default: 5 seconds
-	OfflineMode     bool   `yaml:"offline_mode" json:"offline_mode"`         // Run without KISS connection
+	DirewolfHost      string `yaml:"direwolf_host" json:"direwolf_host"`
+	DirewolfPort      int    `yaml:"direwolf_port" json:"direwolf_port"`
+	ReconnectInterval int    `yaml:"reconnect_interval" json:"reconnect_interval"`
+	OfflineMode       bool   `yaml:"offline_mode" json:"offline_mode"`
 }
 
 type ProtocolConfig struct {
@@ -69,6 +68,11 @@ type LoggingConfig struct {
 	BackupCount int    `yaml:"backup_count" json:"backup_count"`
 }
 
+type DirewolfConfig struct {
+	ConfigPath string `yaml:"config_path" json:"config_path"`
+	RestartOnConfigChange bool `yaml:"restart_on_config_change" json:"restart_on_config_change"`
+}
+
 func DefaultConfig() *Config {
 	return &Config{
 		Node: NodeConfig{
@@ -76,10 +80,10 @@ func DefaultConfig() *Config {
 			SSID:     0,
 		},
 		Network: NetworkConfig{
-			KISSHost:         "127.0.0.1",
-			KISSPort:         8001,
+			DirewolfHost:      "127.0.0.1",
+			DirewolfPort:      8001,
 			ReconnectInterval: 5,
-			OfflineMode:      false,
+			OfflineMode:       false,
 		},
 		Protocol: ProtocolConfig{
 			FragmentThreshold: 200,
@@ -92,7 +96,7 @@ func DefaultConfig() *Config {
 		Sync: SyncConfig{
 			SyncInterval: 60,
 			MinInterval:  30,
-			MaxInterval:  600,
+			MaxInterval:  600, // 10 minutes max
 		},
 		Storage: StorageConfig{
 			DatabasePath: "/var/lib/rfmpd/messages.db",
@@ -109,9 +113,16 @@ func DefaultConfig() *Config {
 			MaxSize:     10485760,
 			BackupCount: 5,
 		},
+		Direwolf: DirewolfConfig{
+			ConfigPath:            "",
+			RestartOnConfigChange: true,
+		},
 	}
 }
 
+// Load loads configuration from the given path. If path is empty, it searches
+// default locations: ./config.yaml, ~/.config/rfmpd/config.yaml, /etc/rfmpd/config.yaml.
+// If no config file is found, returns defaults.
 func Load(path string) (*Config, error) {
 	cfg := DefaultConfig()
 
@@ -149,6 +160,7 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// ExpandPath replaces a leading ~ with the user's home directory.
 func ExpandPath(p string) string {
 	if p == "" {
 		return p
@@ -177,6 +189,7 @@ func (c *Config) FullCallsign() string {
 	return fmt.Sprintf("%s-%d", c.Node.Callsign, c.Node.SSID)
 }
 
+// SaveToFile persists the current configuration to the given path.
 func (c *Config) SaveToFile(path string) error {
 	data, err := yaml.Marshal(c)
 	if err != nil {

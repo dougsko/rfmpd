@@ -430,7 +430,7 @@ components:
           example: "0.3.0"
         uptime_seconds:
           type: number
-        connected_to_modem:
+        connected_to_direwolf:
           type: boolean
         node_callsign:
           type: string

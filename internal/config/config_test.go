@@ -12,8 +12,8 @@ node:
   callsign: "W1AW"
   ssid: 1
 network:
-  kiss_host: "127.0.0.1"
-  kiss_port: 8001
+  direwolf_host: "127.0.0.1"
+  direwolf_port: 8001
   offline_mode: true
 `
 	f, _ := os.CreateTemp("", "config-*.yaml")
@@ -76,8 +76,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Node.Callsign != "N0CALL" {
 		t.Errorf("expected N0CALL, got %s", cfg.Node.Callsign)
 	}
-	if cfg.Network.KISSPort != 8001 {
-		t.Errorf("expected port 8001, got %d", cfg.Network.KISSPort)
+	if cfg.Network.DirewolfPort != 8001 {
+		t.Errorf("expected port 8001, got %d", cfg.Network.DirewolfPort)
 	}
 	if cfg.API.Port != 8080 {
 		t.Errorf("expected api port 8080, got %d", cfg.API.Port)
@@ -179,6 +179,7 @@ storage:
 }
 
 func TestLoadConfig_SearchPath(t *testing.T) {
+	// Create a config.yaml in the working directory (first search path)
 	content := `
 node:
   callsign: "FOUND"
@@ -226,8 +227,8 @@ node:
   callsign: "KD2ABC"
   ssid: 3
 network:
-  kiss_host: "192.168.1.1"
-  kiss_port: 9001
+  direwolf_host: "192.168.1.1"
+  direwolf_port: 9001
   reconnect_interval: 10
   offline_mode: false
 protocol:
@@ -265,11 +266,11 @@ logging:
 	if cfg.Node.SSID != 3 {
 		t.Errorf("ssid: %d", cfg.Node.SSID)
 	}
-	if cfg.Network.KISSHost != "192.168.1.1" {
-		t.Errorf("host: %s", cfg.Network.KISSHost)
+	if cfg.Network.DirewolfHost != "192.168.1.1" {
+		t.Errorf("host: %s", cfg.Network.DirewolfHost)
 	}
-	if cfg.Network.KISSPort != 9001 {
-		t.Errorf("port: %d", cfg.Network.KISSPort)
+	if cfg.Network.DirewolfPort != 9001 {
+		t.Errorf("port: %d", cfg.Network.DirewolfPort)
 	}
 	if cfg.Protocol.FragmentThreshold != 150 {
 		t.Errorf("threshold: %d", cfg.Protocol.FragmentThreshold)
@@ -288,49 +289,5 @@ logging:
 	}
 	if cfg.Logging.MaxSize != 5242880 {
 		t.Errorf("max_size: %d", cfg.Logging.MaxSize)
-	}
-}
-
-func TestConfig_DefaultKISS(t *testing.T) {
-	cfg := DefaultConfig()
-	if cfg.Network.KISSHost != "127.0.0.1" {
-		t.Errorf("default KISSHost should be 127.0.0.1, got %s", cfg.Network.KISSHost)
-	}
-	if cfg.Network.KISSPort != 8001 {
-		t.Errorf("default KISSPort should be 8001, got %d", cfg.Network.KISSPort)
-	}
-}
-
-func TestLoadConfig_WithKISS(t *testing.T) {
-	content := `
-node:
-  callsign: "K3DEP"
-  ssid: 1
-network:
-  kiss_host: "192.168.1.100"
-  kiss_port: 8002
-  reconnect_interval: 5
-  offline_mode: true
-`
-	f, _ := os.CreateTemp("", "config-*.yaml")
-	f.WriteString(content)
-	f.Close()
-	defer os.Remove(f.Name())
-
-	cfg, err := Load(f.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Network.KISSHost != "192.168.1.100" {
-		t.Errorf("expected kiss_host 192.168.1.100, got %s", cfg.Network.KISSHost)
-	}
-	if cfg.Network.KISSPort != 8002 {
-		t.Errorf("expected kiss_port 8002, got %d", cfg.Network.KISSPort)
-	}
-	if cfg.Network.ReconnectInterval != 5 {
-		t.Errorf("expected reconnect_interval 5, got %d", cfg.Network.ReconnectInterval)
-	}
-	if !cfg.Network.OfflineMode {
-		t.Error("expected offline_mode true")
 	}
 }
