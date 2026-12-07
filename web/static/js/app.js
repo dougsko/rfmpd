@@ -1312,7 +1312,7 @@ function parseTimestamp(ts) {
     }
 
     // Match YYYYMMDDTHHMMSS.fffZ (UTC with milliseconds)
-    const msRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/i;
+    const msRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.(\d{3})Z$/i;
     const m = s.match(msRe);
     if (m) {
         const [, y, mo, d, hh, mm, ss, fff] = m;
