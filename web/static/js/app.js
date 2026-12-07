@@ -887,6 +887,15 @@ function createMessageElement(message) {
     const time = parseTimestamp(message.timestamp);
     const timeStr = formatTime(time);
 
+    // Tooltip showing full timestamp (local time)
+    const fullTimeStr = time ? time.toLocaleString(undefined, {
+        year: time.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    }) : '';
+
     // Prefer server-provided author or display `from` (set by API/WS); fall back to node callsign
     const parsed = parseFromNode(message.from_node);
     const displayName = message.author || parsed[0];
@@ -904,7 +913,7 @@ function createMessageElement(message) {
         <div class="message-header">
             <span class="message-author">${authorHtml}</span>
             ${callsignSpan}
-            <span class="message-time">${timeStr}</span>
+            <span class="message-time" title="${escapeHtml(fullTimeStr)}">${timeStr}</span>
         </div>
     `;
 
@@ -1348,28 +1357,36 @@ function parseTimestamp(ts) {
 }
 
 function formatTime(date) {
+    if (!(date instanceof Date) || isNaN(date.getTime())) {
+        return '';
+    }
+
     const now = new Date();
-    const diff = now - date;
+    const msgDate = new Date(date); // ensure we don't mutate
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
 
-    // Less than 1 minute
-    if (diff < 60000) {
-        return 'Just now';
+    // Locale time (e.g., "4:37 PM" or "16:37" depending on user's locale)
+    const localeTime = msgDate.toLocaleTimeString(undefined, {
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+
+    // Locale date (e.g., "Dec 6" or "Dec 6, 2025")
+    const localeDate = msgDate.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: msgDate.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
+    });
+
+    // Today -> show only time
+    if (msgDate >= todayStart && msgDate < tomorrowStart) {
+        return localeTime;
     }
 
-    // Less than 1 hour
-    if (diff < 3600000) {
-        const minutes = Math.floor(diff / 60000);
-        return `${minutes}m`;
-    }
-
-    // Less than 24 hours
-    if (diff < 86400000) {
-        const hours = Math.floor(diff / 3600000);
-        return `${hours}h`;
-    }
-
-    // More than 24 hours - show date
-    return date.toLocaleDateString();
+    // Older -> show date + time
+    return `${localeDate} ${localeTime}`;
 }
 
 function escapeHtml(text) {
