@@ -3,17 +3,18 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"github.com/dougsko/rfmpd/internal/config"
+	"github.com/dougsko/rfmpd/internal/encoding"
+	"github.com/gorilla/websocket"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
-	"strings"
+	"syscall"
 	"time"
-
-	"github.com/dougsko/rfmpd/internal/config"
-	"github.com/dougsko/rfmpd/internal/encoding"
-	"github.com/gorilla/websocket"
 )
 
 var channelRegex = regexp.MustCompile(`^[a-z0-9_-]{1,20}$`)
@@ -154,6 +155,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Format timestamps
 	result := make([]map[string]interface{}, 0, len(nodes))
 	for _, node := range nodes {
 		formatted := map[string]interface{}{
@@ -273,7 +275,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	result := map[string]interface{}{
 		"version":               s.Version,
 		"uptime_seconds":        stats["uptime_seconds"],
-		"connected_to_kiss":     s.daemon.IsConnected(),
+		"connected_to_direwolf": s.daemon.IsConnected(),
 		"node_callsign":         fullCallsign,
 		"stats":                 stats,
 	}
@@ -339,12 +341,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	s.logger.Info("WebSocket client connected", "clients", count)
 
+	// Set up pong handler to keep the connection alive
 	conn.SetPongHandler(func(string) error {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 
+	// Ping ticker
 	done := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
@@ -401,14 +405,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			merged.Node.Callsign = strings.ToUpper(strings.TrimSpace(incoming.Node.Callsign))
 		}
 		merged.Node.SSID = incoming.Node.SSID
-		if incoming.Network.KISSHost != "" {
-			merged.Network.KISSHost = incoming.Network.KISSHost
+		if incoming.Network.DirewolfHost != "" {
+			merged.Network.DirewolfHost = incoming.Network.DirewolfHost
 		}
-		if incoming.Network.KISSPort > 0 {
-			merged.Network.KISSPort = incoming.Network.KISSPort
-		}
-		if incoming.Network.ReconnectInterval > 0 {
-			merged.Network.ReconnectInterval = incoming.Network.ReconnectInterval
+		if incoming.Network.DirewolfPort > 0 {
+			merged.Network.DirewolfPort = incoming.Network.DirewolfPort
 		}
 		merged.Network.OfflineMode = incoming.Network.OfflineMode
 		if incoming.Sync.SyncInterval > 0 {
@@ -436,52 +437,6 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err := s.daemon.SaveConfig(&merged); err != nil {
-			writeJSON(w, 500, map[string]string{"detail": err.Error()})
-			return
-		}
-		writeJSON(w, 200, map[string]string{"status": "saved"})
-	default:
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-	}
-}
-
-func (s *Server) handleKissConfig(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case "GET":
-		cfg := s.daemon.GetFullConfig()
-		writeJSON(w, 200, map[string]interface{}{
-			"kiss_host":           cfg.Network.KISSHost,
-			"kiss_port":           cfg.Network.KISSPort,
-			"reconnect_interval":  cfg.Network.ReconnectInterval,
-			"offline_mode":        cfg.Network.OfflineMode,
-		})
-	case "PUT":
-		var req struct {
-			KISSHost           string `json:"kiss_host"`
-			KISSPort           int    `json:"kiss_port"`
-			ReconnectInterval  int    `json:"reconnect_interval"`
-			OfflineMode        bool   `json:"offline_mode"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 422, map[string]string{"detail": "invalid request body"})
-			return
-		}
-
-		existing := s.daemon.GetFullConfig()
-		merged := *existing
-
-		if req.KISSHost != "" {
-			merged.Network.KISSHost = req.KISSHost
-		}
-		if req.KISSPort > 0 {
-			merged.Network.KISSPort = req.KISSPort
-		}
-		if req.ReconnectInterval > 0 {
-			merged.Network.ReconnectInterval = req.ReconnectInterval
-		}
-		merged.Network.OfflineMode = req.OfflineMode
-
 		if err := s.daemon.SaveConfig(&merged); err != nil {
 			writeJSON(w, 500, map[string]string{"detail": err.Error()})
 			return
@@ -533,6 +488,7 @@ func (s *Server) handleEncoding(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// availableEncodings returns the list of valid payload encoding names.
 func availableEncodings() []string {
 	return []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64", "randomxor"}
 }
@@ -555,106 +511,72 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	// Call GitHub API to get latest release
 	latest := s.daemon.GetLatestRelease()
 	if latest == nil {
 		writeJSON(w, 500, map[string]string{"error": "failed to get latest release"})
 		return
 	}
-
+	
+	// Compare versions
 	current := s.Version
 	if latest.Version == "" {
+		// Shouldn't happen, but handle it
 		writeJSON(w, 500, map[string]string{"error": "invalid latest release data"})
 		return
 	}
-
+	
+	// Normalize version strings for comparison (strip 'v' prefix if present)
 	normalizeVersion := func(v string) string {
 		if len(v) > 0 && v[0] == 'v' {
 			return v[1:]
 		}
 		return v
 	}
-
+	
+	// Compare version strings (assuming semantic versioning)
 	if normalizeVersion(latest.Version) == normalizeVersion(current) {
 		writeJSON(w, 200, map[string]string{
-			"available":      "false",
+			"available": "false",
 			"latest_version": latest.Version,
 		})
 		return
 	}
-
+	
 	writeJSON(w, 200, map[string]string{
-		"available":      "true",
+		"available": "true",
 		"latest_version": latest.Version,
-		"download_url":   latest.DownloadURL,
-		"notes":          latest.Body,
+		"download_url": latest.DownloadURL,
+		"notes": latest.Body,
 	})
 }
 
 func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
-	// Start update in background to avoid timeout
+	// Download and install latest release
+	if err := s.daemon.UpdateToLatestRelease(); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+
+	// Schedule a restart in a goroutine so the HTTP response can be sent first
 	go func() {
-		// Give HTTP response time to send
-		time.Sleep(100 * time.Millisecond)
-		
-		// Call the daemon's update which does the heavy lifting
-		if err := s.daemon.UpdateToLatestRelease(); err != nil {
-			s.logger.Error("Update failed", "error", err)
-			return
-		}
-		
-		// Small delay before restart
+		// Give the client time to receive the response
 		time.Sleep(500 * time.Millisecond)
-		
-		// Attempt to restart the service
-		if err := s.daemon.RestartService(); err != nil {
-			s.logger.Error("Failed to restart service after update", "error", err)
-			// If self-restart fails, the process will exit
-			os.Exit(1)
+
+		// Try to restart via systemctl (works for both system and user services)
+		cmd := exec.Command("systemctl", "restart", "rfmpd")
+		if err := cmd.Run(); err != nil {
+			// systemctl failed (e.g., not running under systemd).
+			// Attempt self-restart by re-executing the current binary with the new code.
+			// The binary was already replaced on disk by UpdateToLatestRelease().
+			exe, _ := os.Executable()
+			syscall.Exec(exe, os.Args, os.Environ())
+			// If syscall.Exec fails (shouldn't), fall back to os.Exit
+			os.Exit(0)
 		}
 	}()
 
-	writeJSON(w, 200, map[string]string{
-		"status":  "installing",
-		"message": "Update downloaded and installed. Service will restart shortly.",
-	})
-}
-
-// System info endpoints (generic hardware info, not modem-specific)
-
-func (s *Server) handleSystemAudioDevices(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-	// TODO: implement arecord -l parsing
-	writeJSON(w, 200, []map[string]string{})
-}
-
-func (s *Server) handleSystemSerialPorts(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-	// TODO: implement serial port detection
-	writeJSON(w, 200, []map[string]string{})
-}
-
-func (s *Server) handleSystemRigModels(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-	// TODO: implement hamlib model listing
-	writeJSON(w, 200, []map[string]string{})
-}
-
-func (s *Server) handleSystemRigProbe(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
-		return
-	}
-	// TODO: implement rigctld probe
-	writeJSON(w, 200, map[string]string{"status": "not implemented"})
+	writeJSON(w, 200, map[string]string{"status": "installed", "message": "Update installed. Service will restart."})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

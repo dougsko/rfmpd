@@ -31,7 +31,7 @@ type Message struct {
 
 type Status struct {
 	Version   string `json:"version"`
-	Connected bool   `json:"connected_to_modem"`
+	Connected bool   `json:"connected_to_direwolf"`
 	Callsign  string `json:"node_callsign"`
 	Stats     struct {
 		MessageCount int `json:"message_count"`
@@ -174,8 +174,8 @@ type ConfigData struct {
 		SSID     int    `json:"ssid"`
 	} `json:"node"`
 	Network struct {
-		KissHost      string `json:"kiss_host"`
-		KissPort      int    `json:"kiss_port"`
+		DirewolfHost      string `json:"direwolf_host"`
+		DirewolfPort      int    `json:"direwolf_port"`
 		ReconnectInterval int    `json:"reconnect_interval"`
 		OfflineMode       bool   `json:"offline_mode"`
 	} `json:"network"`

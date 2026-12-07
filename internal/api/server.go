@@ -36,10 +36,19 @@ type DaemonInterface interface {
 	SetPayloadEncoding(name string) error
 	GetDB() interface{}
 	IsConnected() bool
+	// Direwolf management
+	DirewolfStatus() map[string]interface{}
+	DirewolfConfig() (string, string, error)
+	DirewolfStart(configPath string) error
+	DirewolfStop() error
+	DirewolfRestart(configPath string) error
+	DirewolfLogChannel() <-chan string
+	DirewolfValidateConfig(configPath string) error
+	DirewolfValidateConfigContent(content string) error
+	DirewolfWriteConfig(configPath string, content string) error
 	// Update management
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
-	RestartService() error
 }
 
 // ReleaseInfo holds info about a GitHub release.
@@ -159,13 +168,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/update/check", s.handleUpdateCheck)
 	s.mux.HandleFunc("/update/install", s.handleUpdateInstall)
 	s.mux.HandleFunc("/stream", s.handleStream)
-	// System information (generic, not modem-specific)
-	s.mux.HandleFunc("/system/audio-devices", s.handleSystemAudioDevices)
-	s.mux.HandleFunc("/system/serial-ports", s.handleSystemSerialPorts)
-	s.mux.HandleFunc("/system/rig-models", s.handleSystemRigModels)
-	s.mux.HandleFunc("/system/rig-probe", s.handleSystemRigProbe)
-	// KISS connection settings
-	s.mux.HandleFunc("/kiss/config", s.handleKissConfig)
+	// Direwolf management
+	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
+	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)
+	s.mux.HandleFunc("/direwolf/start", s.handleDirewolfStart)
+	s.mux.HandleFunc("/direwolf/stop", s.handleDirewolfStop)
+	s.mux.HandleFunc("/direwolf/restart", s.handleDirewolfRestart)
+	s.mux.HandleFunc("/direwolf/logs", s.handleDirewolfLogs)
 }
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {

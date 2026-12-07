@@ -23,7 +23,6 @@ type mockDaemon struct {
 	statsErr    error
 	lastChannel string
 	lastBody    string
-	config      *config.Config
 }
 
 func (m *mockDaemon) SendMessage(channel, body string, replyTo *string, author *string) (map[string]interface{}, error) {
@@ -63,14 +62,10 @@ func (m *mockDaemon) GetDB() interface{} {
 }
 
 func (m *mockDaemon) GetFullConfig() *config.Config {
-	if m.config == nil {
-		m.config = config.DefaultConfig()
-	}
-	return m.config
+	return config.DefaultConfig()
 }
 
 func (m *mockDaemon) SaveConfig(cfg *config.Config) error {
-	m.config = cfg
 	return nil
 }
 
@@ -82,15 +77,50 @@ func (m *mockDaemon) IsConnected() bool {
 	return m.connected
 }
 
+func (m *mockDaemon) DirewolfStatus() map[string]interface{} {
+	return map[string]interface{}{
+		"running": m.connected,
+		"config":  "N0CALL",
+	}
+}
+
+func (m *mockDaemon) DirewolfConfig() (string, string, error) {
+	return "~/direwolf.conf", "", nil
+}
+
+func (m *mockDaemon) DirewolfStart(configPath string) error {
+	return nil
+}
+
+func (m *mockDaemon) DirewolfStop() error {
+	return nil
+}
+
+func (m *mockDaemon) DirewolfRestart(configPath string) error {
+	return nil
+}
+
+func (m *mockDaemon) DirewolfLogChannel() <-chan string {
+	return make(chan string, 100)
+}
+
+func (m *mockDaemon) DirewolfValidateConfig(configPath string) error {
+	return nil
+}
+
+func (m *mockDaemon) DirewolfValidateConfigContent(content string) error {
+	return nil
+}
+
+func (m *mockDaemon) DirewolfWriteConfig(configPath string, content string) error {
+	return nil
+}
+
 func (m *mockDaemon) GetLatestRelease() *ReleaseInfo {
 	return nil
 }
 
 func (m *mockDaemon) UpdateToLatestRelease() error {
-	return nil
-}
-
-func (m *mockDaemon) RestartService() error {
 	return nil
 }
 
@@ -648,8 +678,8 @@ func TestStatus_Disconnected(t *testing.T) {
 	}
 	var resp map[string]interface{}
 	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp["connected_to_kiss"] != false {
-		t.Fatalf("expected connected_to_kiss=false, got %v", resp["connected_to_kiss"])
+	if resp["connected_to_direwolf"] != false {
+		t.Fatalf("expected connected_to_direwolf=false, got %v", resp["connected_to_direwolf"])
 	}
 }
 
@@ -1065,8 +1095,10 @@ func TestWebSocket_Stream(t *testing.T) {
 	}
 	defer conn.Close()
 
+	// Broadcast a message
 	s.BroadcastMessage(map[string]interface{}{"id": "test", "body": "hello"})
 
+	// Read the broadcast
 	var msg map[string]interface{}
 	if err := conn.ReadJSON(&msg); err != nil {
 		t.Fatalf("read: %v", err)
@@ -1087,13 +1119,16 @@ func TestWebSocket_Disconnect(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 
+	// Close the connection from client side
 	conn.Close()
 
+	// Broadcast should handle disconnected client gracefully
 	s.BroadcastMessage(map[string]interface{}{"id": "test", "body": "after disconnect"})
 }
 
 func TestBroadcastMessage_NoClients(t *testing.T) {
 	s, _ := newTestServer()
+	// Should not panic
 	s.BroadcastMessage(map[string]interface{}{"id": "test"})
 }
 
@@ -1107,6 +1142,7 @@ func TestListenAndServe(t *testing.T) {
 		errCh <- s.ListenAndServe(ctx, "127.0.0.1", 19876)
 	}()
 
+	// Give server time to start
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 
@@ -1117,63 +1153,5 @@ func TestListenAndServe(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("server didn't shut down in time")
-	}
-}
-
-func TestKissConfig_Get(t *testing.T) {
-	s, _ := newTestServer()
-
-	req := httptest.NewRequest("GET", "/kiss/config", nil)
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
-	var resp map[string]interface{}
-	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp["kiss_host"] != "127.0.0.1" {
-		t.Fatalf("expected kiss_host=127.0.0.1, got %v", resp["kiss_host"])
-	}
-	// JSON unmarshal converts numbers to float64
-	if v, ok := resp["kiss_port"].(float64); !ok || int(v) != 8001 {
-		t.Fatalf("expected kiss_port=8001, got %v", resp["kiss_port"])
-	}
-}
-
-func TestKissConfig_Put(t *testing.T) {
-	s, daemon := newTestServer()
-
-	body := `{"kiss_host": "192.168.1.100", "kiss_port": 8002, "reconnect_interval": 10}`
-	req := httptest.NewRequest("PUT", "/kiss/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-
-	if w.Code != 200 {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	// Verify config was updated by checking GetFullConfig
-	cfg := daemon.GetFullConfig()
-	if cfg.Network.KISSHost != "192.168.1.100" {
-		t.Errorf("expected KISSHost=192.168.1.100, got %s", cfg.Network.KISSHost)
-	}
-	if cfg.Network.KISSPort != 8002 {
-		t.Errorf("expected KISSPort=8002, got %d", cfg.Network.KISSPort)
-	}
-	if cfg.Network.ReconnectInterval != 10 {
-		t.Errorf("expected ReconnectInterval=10, got %d", cfg.Network.ReconnectInterval)
-	}
-}
-
-func TestKissConfig_MethodNotAllowed(t *testing.T) {
-	s, _ := newTestServer()
-
-	req := httptest.NewRequest("POST", "/kiss/config", nil)
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-
-	if w.Code != 405 {
-		t.Fatalf("expected 405, got %d", w.Code)
 	}
 }

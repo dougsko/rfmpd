@@ -34,6 +34,7 @@ const app = {
         connected: false,
         hasConnectedBefore: false,  // Track first connect vs reconnect
         reconnectTimeout: null,      // Prevent stacking reconnect attempts
+        radioConnected: null,         // null=unknown, true=Direwolf up, false=down
         hasMore: true                 // Whether more older messages exist for pagination
     },
     // Map temporary client-side IDs to pending message info
@@ -778,9 +779,10 @@ async function updateStats() {
             app.elements.totalMessages.textContent = status.stats.message_count || 0;
             app.elements.activeNodes.textContent = status.stats.active_nodes || 0;
         }
-        // Update KISS connection status
-        if (typeof status.connected_to_kiss === 'boolean') {
-            updateRadioStatus(status.connected_to_kiss);
+        // Update radio (Direwolf) status from API
+        if (typeof status.connected_to_direwolf === 'boolean') {
+            app.state.radioConnected = status.connected_to_direwolf;
+            updateRadioStatus(status.connected_to_direwolf);
         }
     } catch (error) {
         console.error('Failed to update stats:', error);
@@ -1430,6 +1432,7 @@ function renderSettingsForm(cfg) {
     app.elements.settingsBody.innerHTML = `
         <div class="settings-tabs">
             <button class="settings-tab active" data-tab="general">General</button>
+            <button class="settings-tab" data-tab="direwolf">Direwolf</button>
         </div>
         <div class="settings-tab-content active" id="tab-general">
             <div class="settings-form">
@@ -1441,8 +1444,8 @@ function renderSettingsForm(cfg) {
                 </div>
                 <div class="settings-group">
                     <h3>Network</h3>
-                    <label>KISS Host<input type="text" id="cfg-kiss-host" value="${escapeHtml(network.kiss_host || '127.0.0.1')}"></label>
-                    <label>KISS Port<input type="number" id="cfg-kiss-port" value="${network.kiss_port || 8001}"></label>
+                    <label>Direwolf Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
+                    <label>Direwolf Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
                 </div>
                 <div class="settings-group">
                     <h3>Sync</h3>
@@ -1484,6 +1487,29 @@ function renderSettingsForm(cfg) {
                 </div>
             </div>
         </div>
+        <div class="settings-tab-content" id="tab-direwolf">
+            <div class="direwolf-panel">
+                <div class="direwolf-status-row">
+                    <span class="direwolf-status-label">Status:</span>
+                    <span class="direwolf-status-value" id="dw-status">Loading...</span>
+                    <div class="direwolf-status-actions">
+                        <button class="btn btn-sm" id="dw-start-btn">Start</button>
+                        <button class="btn btn-sm" id="dw-stop-btn">Stop</button>
+                        <button class="btn btn-sm" id="dw-restart-btn">Restart</button>
+                    </div>
+                </div>
+                <div class="direwolf-section">
+                    <h3>Configuration</h3>
+                    <div class="direwolf-config-path" id="dw-config-path"></div>
+                    <textarea id="dw-config-editor" class="direwolf-config-editor" spellcheck="false"></textarea>
+                    <button class="btn btn-sm btn-primary" id="dw-save-config-btn">Save Config</button>
+                </div>
+                <div class="direwolf-section">
+                    <h3>Logs <button class="btn btn-sm" id="dw-logs-toggle">Pause</button></h3>
+                    <div id="dw-logs" class="direwolf-logs"></div>
+                </div>
+            </div>
+        </div>
     `;
 
     // Wire up tab switching
@@ -1494,30 +1520,207 @@ function renderSettingsForm(cfg) {
             tab.classList.add('active');
             const target = document.getElementById('tab-' + tab.dataset.tab);
             if (target) target.classList.add('active');
+            if (tab.dataset.tab === 'direwolf') {
+                loadDirewolfPanel();
+                // Wire up direwolf buttons (one-time)
+                const panel = document.getElementById('tab-direwolf');
+                if (panel && !panel.dataset.wired) {
+                    panel.dataset.wired = 'true';
+                    const startBtn = document.getElementById('dw-start-btn');
+                    const stopBtn = document.getElementById('dw-stop-btn');
+                    const restartBtn = document.getElementById('dw-restart-btn');
+                    const saveBtn = document.getElementById('dw-save-config-btn');
+                    const toggleBtn = document.getElementById('dw-logs-toggle');
+
+                    startBtn.addEventListener('click', dwStart);
+                    stopBtn.addEventListener('click', dwStop);
+                    restartBtn.addEventListener('click', dwRestart);
+                    saveBtn.addEventListener('click', dwSaveConfig);
+                    toggleBtn.addEventListener('click', () => {
+                        app.state.dwLogsPaused = !app.state.dwLogsPaused;
+                        toggleBtn.textContent = app.state.dwLogsPaused ? 'Resume' : 'Pause';
+                    });
+                }
+            }
         });
     });
 }
 
+async function loadDirewolfPanel() {
+    // Load status
+    try {
+        const status = await apiCall('/direwolf/status', { silent: true });
+        const el = document.getElementById('dw-status');
+        if (el) {
+            el.textContent = status.running ? 'Running' : 'Stopped';
+            el.className = 'direwolf-status-value ' + (status.running ? 'running' : 'stopped');
+        }
+    } catch (e) { /* ignore */ }
 
-// ============ MODEM73 SETTINGS PANEL ============
+    // Load config
+    try {
+        const cfgData = await apiCall('/direwolf/config', { silent: true });
+        const pathEl = document.getElementById('dw-config-path');
+        if (pathEl) pathEl.textContent = cfgData.path || '';
+        const editor = document.getElementById('dw-config-editor');
+        if (editor) editor.value = cfgData.content || '';
+    } catch (e) { /* ignore */ }
 
-let modemPanelWired = false;
+    // Start log stream if not already connected
+    if (!app.state.dwLogSource) {
+        connectDirewolfLogs();
+    }
+}
 
-// Fallback list of common hamlib models if `rigctl` is not available.
-const fallbackRigModels = [
-    { model: "1016", name: "FT-990", mfg: "Yaesu" },
-    { model: "1020", name: "FT-817", mfg: "Yaesu" },
-    { model: "1022", name: "FT-857", mfg: "Yaesu" },
-    { model: "1023", name: "FT-897", mfg: "Yaesu" },
-    { model: "1035", name: "FT-991", mfg: "Yaesu" },
-    { model: "1036", name: "FT-891", mfg: "Yaesu" },
-    { model: "2028", name: "TS-480", mfg: "Kenwood" },
-    { model: "2029", name: "K3", mfg: "Elecraft" },
-    { model: "2031", name: "TS-590S", mfg: "Kenwood" },
-    { model: "2039", name: "TS-990S", mfg: "Kenwood" },
-    { model: "2041", name: "TS-890S", mfg: "Kenwood" },
-    { model: "2042", name: "TH-D74", mfg: "Kenwood" }
-];
+function connectDirewolfLogs() {
+    if (app.state.dwLogSource) return;
+    const logsEl = document.getElementById('dw-logs');
+    if (!logsEl) return;
+
+    const source = new EventSource(`${app.config.apiUrl}/direwolf/logs`);
+    app.state.dwLogSource = source;
+    app.state.dwLogsPaused = false;
+    let gotFirstMessage = false;
+
+    source.onopen = () => {
+        if (!gotFirstMessage) {
+            logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--text-tertiary)">Connected to Direwolf log stream</div>';
+        }
+    };
+
+    source.onmessage = (ev) => {
+        if (app.state.dwLogsPaused) return;
+        gotFirstMessage = true;
+        // Remove the "connected" placeholder on first real message
+        const placeholder = logsEl.querySelector('.dw-log-line[style]');
+        if (placeholder) placeholder.remove();
+        const line = document.createElement('div');
+        line.className = 'dw-log-line';
+        line.textContent = ev.data;
+        logsEl.appendChild(line);
+        // Auto-scroll
+        logsEl.scrollTop = logsEl.scrollHeight;
+        // Limit to 500 lines
+        while (logsEl.children.length > 500) {
+            logsEl.removeChild(logsEl.firstChild);
+        }
+    };
+
+    source.onerror = () => {
+        if (!gotFirstMessage) {
+            logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--danger-color)">Unable to connect to log stream. Start Direwolf to see logs.</div>';
+        }
+        // Reset so reconnection attempts show proper feedback
+        gotFirstMessage = false;
+        // EventSource reconnects automatically; keep source reference so we don't re-open
+    };
+}
+
+async function dwStart() {
+    try {
+        const pathEl = document.getElementById('dw-config-path');
+        const configPath = pathEl ? pathEl.textContent.trim() : '';
+        await apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({ config_path: configPath }) });
+        showToast('Direwolf started');
+        setTimeout(loadDirewolfPanel, 1000);
+    } catch (e) {
+        showToast('Failed to start Direwolf: ' + e.message);
+    }
+}
+
+async function dwStop() {
+    try {
+        await apiCall('/direwolf/stop', { method: 'POST' });
+        showToast('Direwolf stopped');
+        setTimeout(loadDirewolfPanel, 500);
+    } catch (e) {
+        showToast('Failed to stop Direwolf: ' + e.message);
+    }
+}
+
+async function dwRestart() {
+    try {
+        const pathEl = document.getElementById('dw-config-path');
+        const configPath = pathEl ? pathEl.textContent.trim() : '';
+        await apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({ config_path: configPath }) });
+        showToast('Direwolf restarted');
+        setTimeout(loadDirewolfPanel, 1500);
+    } catch (e) {
+        showToast('Failed to restart Direwolf: ' + e.message);
+    }
+}
+
+async function dwSaveConfig() {
+    const editor = document.getElementById('dw-config-editor');
+    if (!editor) return;
+    try {
+        await apiCall('/direwolf/config', {
+            method: 'PUT',
+            body: JSON.stringify({ content: editor.value })
+        });
+        showToast('Direwolf config saved');
+        setTimeout(loadDirewolfPanel, 500);
+    } catch (e) {
+        showToast('Failed to save config: ' + e.message);
+    }
+}
+
+async function saveSettings() {
+    const cfg = {
+        node: {
+            callsign: document.getElementById('cfg-callsign').value.trim(),
+            ssid: parseInt(document.getElementById('cfg-ssid').value) || 0
+        },
+        network: {
+            direwolf_host: document.getElementById('cfg-dw-host').value.trim(),
+            direwolf_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001
+        },
+        sync: {
+            sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
+            sync_interval_min: parseInt(document.getElementById('cfg-sync-interval-min').value) || 30,
+            sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 600
+        },
+        logging: {
+            level: document.getElementById('cfg-log-level').value
+        },
+        protocol: {
+            payload_encoding: document.getElementById('cfg-encoding').value
+        }
+    };
+    
+    // Save nickname to localStorage for session persistence
+    const nicknameField = document.getElementById('cfg-nickname');
+    if (nicknameField) {
+        const nicknameValue = nicknameField.value.trim();
+        if (nicknameValue) {
+            localStorage.setItem('rfmp_nickname', nicknameValue);
+        } else {
+            localStorage.removeItem('rfmp_nickname');
+        }
+    }
+
+    app.elements.settingsSaveBtn.disabled = true;
+    app.elements.settingsSaveBtn.textContent = 'Saving...';
+
+    try {
+        const resp = await fetch(`${app.config.apiUrl}/config`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg)
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ detail: 'unknown error' }));
+            throw new Error(err.detail || `HTTP ${resp.status}`);
+        }
+        showToast('Configuration saved.');
+        closeSettings();
+    } catch (e) {
+        showToast('Failed to save configuration: ' + e.message);
+    } finally {
+        app.elements.settingsSaveBtn.disabled = false;
+        app.elements.settingsSaveBtn.textContent = 'Save';
+    }
+}
 
 async function checkForUpdate() {
     const btn = app.elements.settingsUpdateBtn;
@@ -1545,7 +1748,6 @@ async function checkForUpdate() {
             showToast(`You're on the latest version (${data.latest_version})`);
             btn.disabled = false;
             btn.textContent = 'Check for Updates';
-            btn.classList.remove('btn-update-available');
         }
     } catch (e) {
         showToast('Failed to check for updates: ' + e.message);
@@ -1559,7 +1761,6 @@ async function installUpdate() {
     if (!btn) return;
     
     btn.textContent = 'Installing...';
-    btn.disabled = true;
     
     try {
         const resp = await fetch(`${app.config.apiUrl}/update/install`, { method: 'POST' });
@@ -1569,17 +1770,9 @@ async function installUpdate() {
         }
         const data = await resp.json();
         
-        // Show prominent success toast with clear instructions
-        showToast('Update installed! Service is restarting. Page will refresh in 3 seconds...', 3000);
-        
-        // Change button to show success state
-        btn.textContent = 'Updated';
-        btn.classList.add('btn-success');
-        
-        // Auto-refresh page after 3 seconds so user sees new version
-        setTimeout(() => {
-            window.location.reload();
-        }, 3000);
+        showToast(data.message || 'Update installed. Please restart the service.');
+        btn.disabled = false;
+        btn.textContent = 'Check for Updates';
     } catch (e) {
         showToast('Failed to install update: ' + e.message);
         btn.disabled = false;

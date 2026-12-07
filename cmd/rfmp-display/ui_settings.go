@@ -36,6 +36,8 @@ func (s *SettingsScreen) OnEnter() {
 	s.fields = []settingField{
 		{"Callsign", cfg.Node.Callsign},
 		{"SSID", strconv.Itoa(cfg.Node.SSID)},
+		{"Direwolf Host", cfg.Network.DirewolfHost},
+		{"Direwolf Port", strconv.Itoa(cfg.Network.DirewolfPort)},
 		{"Sync Interval", strconv.Itoa(cfg.Sync.SyncInterval)},
 		{"Log Level", cfg.Logging.Level},
 	}
@@ -168,6 +170,11 @@ func (s *SettingsScreen) save() {
 		case "SSID":
 			v, _ := strconv.Atoi(f.value)
 			cfg.Node.SSID = v
+		case "Direwolf Host":
+			cfg.Network.DirewolfHost = f.value
+		case "Direwolf Port":
+			v, _ := strconv.Atoi(f.value)
+			cfg.Network.DirewolfPort = v
 		case "Sync Interval":
 			v, _ := strconv.Atoi(f.value)
 			cfg.Sync.SyncInterval = v
