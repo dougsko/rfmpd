@@ -130,7 +130,7 @@ type Modem73Config struct {
 
 // NewModem73Client creates a Modem73Client that will connect to the given
 // host:port when Connect() is called. The default port is 8001 (the
-// standard KISS TCP port used by both Direwolf and Modem73).
+// standard KISS TCP port used by Modem73).
 func NewModem73Client(host string, port int, callsign string, ssid int, logger *slog.Logger) *Modem73Client {
 	if port <= 0 {
 		port = 8001

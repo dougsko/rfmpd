@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #    or: wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #
-# Installs rfmpd binary. rfmpd connects to a KISS TCP endpoint (Direwolf, Modem73,
+# Installs rfmpd binary. rfmpd connects to a KISS TCP endpoint (Modem73, Direwolf, etc.)
 # KissTNC, Soundmodem, etc.) managed externally via systemd, Docker, or manual.
 
 set -euo pipefail
@@ -405,7 +405,7 @@ main() {
   log_info "Next steps:"
   echo "  1. Edit config:        $CONFIG_DIR/config.yaml  (set node.callsign, kiss_host, kiss_port)"
   echo "  2. Set up your KISS modem (Direwolf, Modem73, etc.) to listen on KISS TCP port"
-  echo "     Example Direwolf:  KISSPORT=8001"
+  echo "     Example Modem73:  KISSPORT=8001"
   echo "     Example Modem73:   modem73 --port 8001 --headless"
   echo "  3. Start rfmpd:"
   if [[ "$IS_ROOT" == "true" ]]; then

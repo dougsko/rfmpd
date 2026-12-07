@@ -51,7 +51,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	}
 
 	// Create KISS client based on configured host/port
-	// Works with any KISS-compatible modem (Direwolf, Modem73, KissTNC, etc.)
+	// Works with any KISS-compatible modem (Modem73, KissTNC, etc.)
 	host := cfg.Network.KISSHost
 	if host == "" {
 		host = "127.0.0.1"
@@ -595,10 +595,7 @@ func (d *Daemon) GetConfig() (string, int, string) {
 func (d *Daemon) SetCallsign(callsign string, ssid int) error {
 	d.Config.Node.Callsign = strings.ToUpper(callsign)
 	d.Config.Node.SSID = ssid
-	if dc, ok := d.NetworkClient.(*network.DirewolfClient); ok {
-		dc.Callsign = d.Config.Node.Callsign
-		dc.SSID = d.Config.Node.SSID
-	} else if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
+	if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
 		mc.Callsign = d.Config.Node.Callsign
 		mc.SSID = d.Config.Node.SSID
 	}
@@ -658,10 +655,7 @@ func (d *Daemon) SaveConfig(cfg *config.Config) error {
 	// behavior reflect it immediately, even when no systemd restart happens
 	// (e.g. running the binary directly instead of as a service).
 	*d.Config = *cfg
-	if dc, ok := d.NetworkClient.(*network.DirewolfClient); ok {
-		dc.Callsign = d.Config.Node.Callsign
-		dc.SSID = d.Config.Node.SSID
-	} else if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
+	if mc, ok := d.NetworkClient.(*network.Modem73Client); ok {
 		mc.Callsign = d.Config.Node.Callsign
 		mc.SSID = d.Config.Node.SSID
 	}
