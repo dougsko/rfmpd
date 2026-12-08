@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/base64"
 	"fmt"
 
 	"github.com/dougsko/rfmpd/internal/protocol/pb"
@@ -164,10 +165,23 @@ func svecToPB(s *SVEC) *pb.Svec {
 		}
 	}
 
+	// Add bloom filters
+	var bloomFilters map[string][]byte
+	if len(s.BloomFilters) > 0 {
+		bloomFilters = make(map[string][]byte, len(s.BloomFilters))
+		for node, bloomB64 := range s.BloomFilters {
+			bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
+			if err == nil {
+				bloomFilters[node] = bloomBytes
+			}
+		}
+	}
+
 	return &pb.Svec{
-		FromNode: s.FromNode,
-		Vector:   vec,
-		Gaps:     gaps,
+		FromNode:      s.FromNode,
+		Vector:        vec,
+		Gaps:          gaps,
+		BloomFilters:  bloomFilters,
 	}
 }
 
@@ -188,25 +202,47 @@ func svecFromPB(p *pb.Svec) (*SVEC, error) {
 		}
 	}
 
+	bloomFilters := make(map[string]string)
+	if p.BloomFilters != nil {
+		for node, bloomBytes := range p.BloomFilters {
+			bloomFilters[node] = base64.StdEncoding.EncodeToString(bloomBytes)
+		}
+	}
+
 	return &SVEC{
-		FromNode: p.FromNode,
-		Vector:   vec,
-		Gaps:     gaps,
+		FromNode:     p.FromNode,
+		Vector:       vec,
+		Gaps:         gaps,
+		BloomFilters: bloomFilters,
 	}, nil
 }
 
 func reqToPB(r *REQ) *pb.Req {
+	messageIDs := make([][]byte, len(r.MessageIDs))
+	for i, id := range r.MessageIDs {
+		messageIDs[i] = id[:]
+	}
 	return &pb.Req{
-		FromNode:   r.FromNode,
-		TargetNode: r.TargetNode,
-		AfterSeq:   uint32(r.AfterSeq),
+		FromNode:    r.FromNode,
+		TargetNode:  r.TargetNode,
+		AfterSeq:    uint32(r.AfterSeq),
+		MessageIds:  messageIDs,
 	}
 }
 
 func reqFromPB(p *pb.Req) (*REQ, error) {
+	var messageIDs [][6]byte
+	for _, idBytes := range p.MessageIds {
+		if len(idBytes) == 6 {
+			var id [6]byte
+			copy(id[:], idBytes)
+			messageIDs = append(messageIDs, id)
+		}
+	}
 	return &REQ{
-		FromNode:   p.FromNode,
-		TargetNode: p.TargetNode,
-		AfterSeq:   int(p.AfterSeq),
+		FromNode:    p.FromNode,
+		TargetNode:  p.TargetNode,
+		AfterSeq:    int(p.AfterSeq),
+		MessageIDs:  messageIDs,
 	}, nil
 }

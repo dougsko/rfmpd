@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dougsko/rfmpd/internal/protocol"
 	_ "modernc.org/sqlite"
 )
 
@@ -358,6 +359,80 @@ func (d *Database) GetAllSequences(fromNode string) ([]int, error) {
 		return nil, err
 	}
 	return seqs, nil
+}
+
+// GetAllMessageIDs returns all message IDs for a given node.
+func (d *Database) GetAllMessageIDs(fromNode string) ([][6]byte, error) {
+	rows, err := d.db.Query("SELECT id FROM messages WHERE from_node = ?", fromNode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids [][6]byte
+	for rows.Next() {
+		var idStr string
+		if err := rows.Scan(&idStr); err != nil {
+			return nil, err
+		}
+		id, err := protocol.IDFromHex(idStr)
+		if err != nil {
+			continue // Skip invalid IDs
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// GetMessagesByIDs returns messages matching the given message IDs.
+func (d *Database) GetMessagesByIDs(ids [][6]byte) ([]*MessageRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	// Build placeholders for IN clause
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i] = protocol.IDToHex(id)
+	}
+
+	query := fmt.Sprintf("SELECT id, from_node, author, timestamp, channel, reply_to, body, received_at, transmitted_at, seq FROM messages WHERE id IN (%s)", joinPlaceholders(placeholders))
+
+	rows, err := d.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var messages []*MessageRow
+	for rows.Next() {
+		msg := &MessageRow{}
+		if err := rows.Scan(&msg.ID, &msg.FromNode, &msg.Author, &msg.Timestamp, &msg.Channel, &msg.ReplyTo, &msg.Body, &msg.ReceivedAt, &msg.TransmittedAt, &msg.Seq); err != nil {
+			return nil, err
+		}
+		messages = append(messages, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return messages, nil
+}
+
+// joinPlaceholders joins placeholder strings with commas
+func joinPlaceholders(placeholders []string) string {
+	result := ""
+	for i, p := range placeholders {
+		if i > 0 {
+			result += ","
+		}
+		result += p
+	}
+	return result
 }
 
 func (d *Database) GetMessagesAfterSeq(fromNode string, afterSeq int) ([]*MessageRow, error) {

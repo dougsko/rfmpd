@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -247,6 +248,13 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 	d.DB.MarkSeen(svec.FromNode, nil, false)
 	d.DB.UpdateNodeSync(svec.FromNode)
 
+	// Use bloom filters for message ID-based sync (new approach)
+	if len(svec.BloomFilters) > 0 {
+		d.handleSVECBloom(svec)
+		return
+	}
+
+	// Legacy sequence-based sync (for backward compatibility)
 	ourClock, err := d.DB.GetVectorClock()
 	if err != nil {
 		return
@@ -326,7 +334,112 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 	}
 }
 
-// pushMessagesForGap sends messages for a specific node in a gap range to a target node.
+// handleSVECBloom handles SVEC using bloom filters for message ID-based sync.
+func (d *Daemon) handleSVECBloom(svec *protocol.SVEC) {
+	// For each node in the remote's bloom filters, check what we have that they don't
+	for node, bloomB64 := range svec.BloomFilters {
+		if node == d.fullCallsign() {
+			continue // They're reporting our messages, not actionable
+		}
+
+		// Get all message IDs we have for this node
+		ourIDs, err := d.DB.GetAllMessageIDs(node)
+		if err != nil || len(ourIDs) == 0 {
+			continue
+		}
+
+		// Parse remote's bloom filter
+		bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
+		if err != nil {
+			d.Logger.Debug("failed to decode bloom filter", "node", node, "err", err)
+			continue
+		}
+
+		remoteBloom := gosync.NewBloomFilter(len(bloomBytes))
+		remoteBloom.FromBytes(bloomBytes)
+
+		// Find messages we have that remote doesn't (bloom filter says "not present")
+		var missingIDs [][6]byte
+		for _, id := range ourIDs {
+			if !remoteBloom.Test(id[:]) {
+				missingIDs = append(missingIDs, id)
+			}
+		}
+
+		if len(missingIDs) > 0 {
+			d.Logger.Debug("found messages remote is missing", "node", node, "count", len(missingIDs))
+			d.requestMissingMessages(svec.FromNode, node, missingIDs)
+		}
+	}
+
+	// Also check legacy gaps for backward compat
+	for node, gapRanges := range svec.Gaps {
+		if node == d.fullCallsign() {
+			continue
+		}
+		for _, gap := range gapRanges {
+			d.pushMessagesForGap(svec.FromNode, node, gap.Start, gap.End)
+		}
+	}
+}
+
+// requestMissingMessages sends a REQ frame with specific message IDs.
+func (d *Daemon) requestMissingMessages(fromNode, targetNode string, messageIDs [][6]byte) {
+	req := &protocol.REQ{
+		FromNode:   d.fullCallsign(),
+		TargetNode: targetNode,
+		MessageIDs: messageIDs,
+	}
+
+	frameData, err := json.Marshal(req.ToDict())
+	if err != nil {
+		d.Logger.Error("failed to marshal REQ frame", "err", err)
+		return
+	}
+	delay := d.Timing.CalculateSyncDelay()
+	d.NotifyTransmission("REQ", string(frameData), delay.Seconds())
+	d.Logger.Debug("sent REQ for specific message IDs", "target", targetNode, "count", len(messageIDs), "to", fromNode)
+}
+
+// pushMessagesForIDs sends specific messages by ID to a target node.
+func (d *Daemon) pushMessagesForIDs(toNode, fromNode string, messageIDs [][6]byte) {
+	msgs, err := d.DB.GetMessagesByIDs(messageIDs)
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+
+	d.Logger.Debug("pushing messages by ID", "target", fromNode, "count", len(msgs), "to", toNode)
+
+	for _, msg := range msgs {
+		msgFrame := d.messageRowToFrame(msg)
+		if msgFrame == nil {
+			continue
+		}
+
+		delay := d.Timing.CalculateRebroadcastDelay()
+		frags := d.Fragmenter.FragmentMessage(msgFrame)
+		if len(frags) > 0 {
+			for i, frag := range frags {
+				fragData, err := json.Marshal(frag.ToDict())
+				if err != nil {
+					d.Logger.Error("failed to marshal fragment", "err", err)
+					continue
+				}
+				fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
+				d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
+			}
+		} else {
+			frameData, err := json.Marshal(msgFrame.ToDict())
+			if err != nil {
+				d.Logger.Error("failed to marshal message frame", "err", err)
+				continue
+			}
+			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
+		}
+	}
+}
+
+// pushMessagesForGap sends messages for a specific node in a gap range to a target node (legacy).
 func (d *Daemon) pushMessagesForGap(toNode, fromNode string, startSeq, endSeq int) {
 	msgs, err := d.DB.GetMessagesAfterSeq(fromNode, startSeq-1)
 	if err != nil || len(msgs) == 0 {
@@ -369,7 +482,7 @@ func (d *Daemon) pushMessagesForGap(toNode, fromNode string, startSeq, endSeq in
 	}
 }
 
-// requestMessages sends a REQ frame to ask a specific node for messages after a sequence.
+// requestMessages sends a REQ frame to ask a specific node for messages after a sequence (legacy).
 func (d *Daemon) requestMessages(fromNode, targetNode string, afterSeq int) {
 	req := &protocol.REQ{
 		FromNode:   d.fullCallsign(),
@@ -389,7 +502,17 @@ func (d *Daemon) requestMessages(fromNode, targetNode string, afterSeq int) {
 
 func (d *Daemon) handleREQ(req *protocol.REQ) {
 	d.lastReceived = time.Now()
-	// Only respond if the request is for messages we have (targetNode is us or we have messages for that node)
+
+	// New: handle message ID-based requests
+	if len(req.MessageIDs) > 0 {
+		d.pushMessagesForIDs(req.FromNode, req.TargetNode, req.MessageIDs)
+
+		// Extend activity window to prevent sync backoff during active REQ response
+		d.lastReceived = time.Now().Add(30 * time.Second)
+		return
+	}
+
+	// Legacy: handle sequence-based requests
 	msgs, err := d.DB.GetMessagesAfterSeq(req.TargetNode, req.AfterSeq)
 	if err != nil || len(msgs) == 0 {
 		return
@@ -577,13 +700,17 @@ func (d *Daemon) broadcastSVEC() {
 		return
 	}
 
-	// Compute gaps for each node we know about
+	// Compute gaps for each node we know about (legacy)
 	gaps := d.computeGaps(clock)
 
+	// Build bloom filters for message ID-based sync (new)
+	bloomFilters := d.computeBloomFilters(clock)
+
 	svec := &protocol.SVEC{
-		FromNode: d.fullCallsign(),
-		Vector:   clock,
-		Gaps:     gaps,
+		FromNode:     d.fullCallsign(),
+		Vector:       clock,
+		Gaps:         gaps,
+		BloomFilters: bloomFilters,
 	}
 
 	frameData, err2 := json.Marshal(svec.ToDict())
@@ -593,6 +720,32 @@ func (d *Daemon) broadcastSVEC() {
 	}
 	delay := d.Timing.CalculateSyncDelay()
 	d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
+}
+
+// computeBloomFilters builds bloom filters for each node's message IDs.
+func (d *Daemon) computeBloomFilters(clock map[string]int) map[string]string {
+	bloomFilters := make(map[string]string)
+
+	for node := range clock {
+		if node == d.fullCallsign() {
+			continue // Don't report our own bloom filter (optional, could include)
+		}
+
+		ids, err := d.DB.GetAllMessageIDs(node)
+		if err != nil || len(ids) == 0 {
+			continue
+		}
+
+		// Create bloom filter with default size (1024 bytes)
+		bloom := gosync.NewBloomFilter(1024)
+		for _, id := range ids {
+			bloom.Add(id[:])
+		}
+
+		bloomFilters[node] = base64.StdEncoding.EncodeToString(bloom.ToBytes())
+	}
+
+	return bloomFilters
 }
 
 // computeGaps finds missing sequence ranges for each node in our database.

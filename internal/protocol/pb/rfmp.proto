@@ -33,6 +33,7 @@ message Svec {
   string from_node = 1;
   map<string, uint32> vector = 2;
   map<string, GapRanges> gaps = 3;
+  map<string, bytes> bloom_filters = 4;  // node -> bloom filter bytes
 }
 
 message GapRange {
@@ -48,4 +49,5 @@ message Req {
   string from_node = 1;
   string target_node = 2;
   uint32 after_seq = 3;
+  repeated bytes message_ids = 4;  // Specific message IDs to request
 }

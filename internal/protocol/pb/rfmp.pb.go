@@ -308,6 +308,7 @@ type Svec struct {
 	FromNode      string                 `protobuf:"bytes,1,opt,name=from_node,json=fromNode,proto3" json:"from_node,omitempty"`
 	Vector        map[string]uint32      `protobuf:"bytes,2,rep,name=vector,proto3" json:"vector,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Gaps          map[string]*GapRanges  `protobuf:"bytes,3,rep,name=gaps,proto3" json:"gaps,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	BloomFilters  map[string][]byte      `protobuf:"bytes,4,rep,name=bloom_filters,json=bloomFilters,proto3" json:"bloom_filters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // node -> bloom filter bytes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -359,6 +360,13 @@ func (x *Svec) GetVector() map[string]uint32 {
 func (x *Svec) GetGaps() map[string]*GapRanges {
 	if x != nil {
 		return x.Gaps
+	}
+	return nil
+}
+
+func (x *Svec) GetBloomFilters() map[string][]byte {
+	if x != nil {
+		return x.BloomFilters
 	}
 	return nil
 }
@@ -464,6 +472,7 @@ type Req struct {
 	FromNode      string                 `protobuf:"bytes,1,opt,name=from_node,json=fromNode,proto3" json:"from_node,omitempty"`
 	TargetNode    string                 `protobuf:"bytes,2,opt,name=target_node,json=targetNode,proto3" json:"target_node,omitempty"`
 	AfterSeq      uint32                 `protobuf:"varint,3,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	MessageIds    [][]byte               `protobuf:"bytes,4,rep,name=message_ids,json=messageIds,proto3" json:"message_ids,omitempty"` // Specific message IDs to request
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -519,6 +528,13 @@ func (x *Req) GetAfterSeq() uint32 {
 	return 0
 }
 
+func (x *Req) GetMessageIds() [][]byte {
+	if x != nil {
+		return x.MessageIds
+	}
+	return nil
+}
+
 var File_internal_protocol_pb_rfmp_proto protoreflect.FileDescriptor
 
 const file_internal_protocol_pb_rfmp_proto_rawDesc = "" +
@@ -545,27 +561,33 @@ const file_internal_protocol_pb_rfmp_proto_rawDesc = "" +
 	"\x06msg_id\x18\x01 \x01(\fR\x05msgId\x12\x10\n" +
 	"\x03idx\x18\x02 \x01(\rR\x03idx\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\rR\x05total\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data\"\x82\x02\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"\x86\x03\n" +
 	"\x04Svec\x12\x1b\n" +
 	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12.\n" +
 	"\x06vector\x18\x02 \x03(\v2\x16.rfmp.Svec.VectorEntryR\x06vector\x12(\n" +
-	"\x04gaps\x18\x03 \x03(\v2\x14.rfmp.Svec.GapsEntryR\x04gaps\x1a9\n" +
+	"\x04gaps\x18\x03 \x03(\v2\x14.rfmp.Svec.GapsEntryR\x04gaps\x12A\n" +
+	"\rbloom_filters\x18\x04 \x03(\v2\x1c.rfmp.Svec.BloomFiltersEntryR\fbloomFilters\x1a9\n" +
 	"\vVectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\x1aH\n" +
 	"\tGapsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12%\n" +
-	"\x05value\x18\x02 \x01(\v2\x0f.rfmp.GapRangesR\x05value:\x028\x01\"2\n" +
+	"\x05value\x18\x02 \x01(\v2\x0f.rfmp.GapRangesR\x05value:\x028\x01\x1a?\n" +
+	"\x11BloomFiltersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"2\n" +
 	"\bGapRange\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\rR\x05start\x12\x10\n" +
 	"\x03end\x18\x02 \x01(\rR\x03end\"3\n" +
 	"\tGapRanges\x12&\n" +
-	"\x06ranges\x18\x01 \x03(\v2\x0e.rfmp.GapRangeR\x06ranges\"`\n" +
+	"\x06ranges\x18\x01 \x03(\v2\x0e.rfmp.GapRangeR\x06ranges\"\x81\x01\n" +
 	"\x03Req\x12\x1b\n" +
 	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12\x1f\n" +
 	"\vtarget_node\x18\x02 \x01(\tR\n" +
 	"targetNode\x12\x1b\n" +
-	"\tafter_seq\x18\x03 \x01(\rR\bafterSeqB/Z-github.com/dougsko/rfmpd/internal/protocol/pbb\x06proto3"
+	"\tafter_seq\x18\x03 \x01(\rR\bafterSeq\x12\x1f\n" +
+	"\vmessage_ids\x18\x04 \x03(\fR\n" +
+	"messageIdsB/Z-github.com/dougsko/rfmpd/internal/protocol/pbb\x06proto3"
 
 var (
 	file_internal_protocol_pb_rfmp_proto_rawDescOnce sync.Once
@@ -579,7 +601,7 @@ func file_internal_protocol_pb_rfmp_proto_rawDescGZIP() []byte {
 	return file_internal_protocol_pb_rfmp_proto_rawDescData
 }
 
-var file_internal_protocol_pb_rfmp_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_internal_protocol_pb_rfmp_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_internal_protocol_pb_rfmp_proto_goTypes = []any{
 	(*Frame)(nil),     // 0: rfmp.Frame
 	(*Msg)(nil),       // 1: rfmp.Msg
@@ -590,6 +612,7 @@ var file_internal_protocol_pb_rfmp_proto_goTypes = []any{
 	(*Req)(nil),       // 6: rfmp.Req
 	nil,               // 7: rfmp.Svec.VectorEntry
 	nil,               // 8: rfmp.Svec.GapsEntry
+	nil,               // 9: rfmp.Svec.BloomFiltersEntry
 }
 var file_internal_protocol_pb_rfmp_proto_depIdxs = []int32{
 	1, // 0: rfmp.Frame.msg:type_name -> rfmp.Msg
@@ -598,13 +621,14 @@ var file_internal_protocol_pb_rfmp_proto_depIdxs = []int32{
 	6, // 3: rfmp.Frame.req:type_name -> rfmp.Req
 	7, // 4: rfmp.Svec.vector:type_name -> rfmp.Svec.VectorEntry
 	8, // 5: rfmp.Svec.gaps:type_name -> rfmp.Svec.GapsEntry
-	4, // 6: rfmp.GapRanges.ranges:type_name -> rfmp.GapRange
-	5, // 7: rfmp.Svec.GapsEntry.value:type_name -> rfmp.GapRanges
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	9, // 6: rfmp.Svec.bloom_filters:type_name -> rfmp.Svec.BloomFiltersEntry
+	4, // 7: rfmp.GapRanges.ranges:type_name -> rfmp.GapRange
+	5, // 8: rfmp.Svec.GapsEntry.value:type_name -> rfmp.GapRanges
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_internal_protocol_pb_rfmp_proto_init() }
@@ -624,7 +648,7 @@ func file_internal_protocol_pb_rfmp_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protocol_pb_rfmp_proto_rawDesc), len(file_internal_protocol_pb_rfmp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

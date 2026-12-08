@@ -164,15 +164,17 @@ func FRAGFromDict(d map[string]string) (*FRAG, error) {
 }
 
 // SVEC represents a state vector broadcast carrying the sender's view of network sequence numbers.
+// Uses bloom filters for efficient message ID set representation.
 type GapRange struct {
 	Start int
 	End   int
 }
 
 type SVEC struct {
-	FromNode string
-	Vector   map[string]int
-	Gaps     map[string][]GapRange
+	FromNode    string
+	Vector      map[string]int          // Legacy vector clock (for backward compat)
+	Gaps        map[string][]GapRange   // Legacy gap ranges (for backward compat)
+	BloomFilters map[string]string      // node -> base64 encoded bloom filter bytes
 }
 
 func (s *SVEC) Type() FrameType { return FrameTypeSVEC }
@@ -203,6 +205,13 @@ func (s *SVEC) ToDict() map[string]string {
 			gapEntries = append(gapEntries, fmt.Sprintf("%s:%s", k, strings.Join(rangeStrs, ";")))
 		}
 		d["gaps"] = strings.Join(gapEntries, ",")
+	}
+	if len(s.BloomFilters) > 0 {
+		bloomEntries := make([]string, 0, len(s.BloomFilters))
+		for node, bloomB64 := range s.BloomFilters {
+			bloomEntries = append(bloomEntries, fmt.Sprintf("%s:%s", node, bloomB64))
+		}
+		d["bloom"] = strings.Join(bloomEntries, ",")
 	}
 	return d
 }
@@ -259,28 +268,55 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 		}
 	}
 
+	bloomFilters := make(map[string]string)
+	bloomStr := d["bloom"]
+	if bloomStr != "" {
+		for _, entry := range strings.Split(bloomStr, ",") {
+			if !strings.Contains(entry, ":") {
+				continue
+			}
+			lastColon := strings.LastIndex(entry, ":")
+			callsign := entry[:lastColon]
+			bloomB64 := entry[lastColon+1:]
+			bloomFilters[callsign] = bloomB64
+		}
+	}
+
 	return &SVEC{
-		FromNode: fromNode,
-		Vector:   vector,
-		Gaps:     gaps,
+		FromNode:     fromNode,
+		Vector:       vector,
+		Gaps:         gaps,
+		BloomFilters: bloomFilters,
 	}, nil
 }
 
-// REQ represents a request for messages from a specific node after a given sequence.
+// REQ represents a request for messages from a specific node.
+// Can request by sequence (legacy) or by specific message IDs (new).
 type REQ struct {
-	FromNode   string
-	TargetNode string
-	AfterSeq   int
+	FromNode    string
+	TargetNode  string
+	AfterSeq    int            // Legacy: request messages after this sequence
+	MessageIDs  [][6]byte      // New: request specific message IDs
 }
 
 func (r *REQ) Type() FrameType { return FrameTypeREQ }
 
 func (r *REQ) ToDict() map[string]string {
-	return map[string]string{
+	d := map[string]string{
 		"from":   r.FromNode,
 		"target": r.TargetNode,
-		"after":  strconv.Itoa(r.AfterSeq),
 	}
+	if r.AfterSeq > 0 {
+		d["after"] = strconv.Itoa(r.AfterSeq)
+	}
+	if len(r.MessageIDs) > 0 {
+		idStrs := make([]string, len(r.MessageIDs))
+		for i, id := range r.MessageIDs {
+			idStrs[i] = IDToHex(id)
+		}
+		d["ids"] = strings.Join(idStrs, ",")
+	}
+	return d
 }
 
 func REQFromDict(d map[string]string) (*REQ, error) {
@@ -300,10 +336,23 @@ func REQFromDict(d map[string]string) (*REQ, error) {
 		}
 		afterSeq = seq
 	}
+
+	var messageIDs [][6]byte
+	if idsStr, ok := d["ids"]; ok && idsStr != "" {
+		for _, idStr := range strings.Split(idsStr, ",") {
+			id, err := IDFromHex(idStr)
+			if err != nil {
+				return nil, fmt.Errorf("invalid message ID: %s", idStr)
+			}
+			messageIDs = append(messageIDs, id)
+		}
+	}
+
 	return &REQ{
 		FromNode:   fromNode,
 		TargetNode: targetNode,
 		AfterSeq:   afterSeq,
+		MessageIDs: messageIDs,
 	}, nil
 }
 
