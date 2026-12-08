@@ -36,7 +36,7 @@ type Daemon struct {
 
 	startTime    time.Time
 	apiServer    APIBroadcaster
-	lastReceived time.Time // last time a MSG/FRAG frame was received; used for backoff
+	lastReceived time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
 }
 
 type APIBroadcaster interface {
@@ -243,6 +243,7 @@ func (d *Daemon) handleFRAG(frag *protocol.FRAG) {
 }
 
 func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
+	d.lastReceived = time.Now()
 	d.DB.MarkSeen(svec.FromNode, nil, false)
 	d.DB.UpdateNodeSync(svec.FromNode)
 
@@ -332,6 +333,7 @@ func (d *Daemon) requestMessages(fromNode, targetNode string, afterSeq int) {
 }
 
 func (d *Daemon) handleREQ(req *protocol.REQ) {
+	d.lastReceived = time.Now()
 	// Only respond if the request is for messages we have (targetNode is us or we have messages for that node)
 	msgs, err := d.DB.GetMessagesAfterSeq(req.TargetNode, req.AfterSeq)
 	if err != nil || len(msgs) == 0 {
