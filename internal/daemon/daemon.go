@@ -314,14 +314,57 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 	}
 
 	// Process gaps from remote SVEC - they're telling us what they're missing
-	// If we have those messages, send them
+	// If we have those messages, push them to the remote
 	for node, gapRanges := range svec.Gaps {
 		if node == d.fullCallsign() {
 			continue // They're reporting gaps in our messages, not actionable
 		}
 		for _, gap := range gapRanges {
-			// Request messages for each gap range from the sender
-			d.requestMessages(svec.FromNode, node, gap.Start-1)
+			// We have messages for this node in the gap range - push them to the remote
+			d.pushMessagesForGap(svec.FromNode, node, gap.Start, gap.End)
+		}
+	}
+}
+
+// pushMessagesForGap sends messages for a specific node in a gap range to a target node.
+func (d *Daemon) pushMessagesForGap(toNode, fromNode string, startSeq, endSeq int) {
+	msgs, err := d.DB.GetMessagesAfterSeq(fromNode, startSeq-1)
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+
+	d.Logger.Debug("pushing messages for gap", "target", fromNode, "range", fmt.Sprintf("%d-%d", startSeq, endSeq), "to", toNode, "count", len(msgs))
+
+	for _, msg := range msgs {
+		// Stop if we've passed the gap end
+		if msg.Seq != nil && *msg.Seq > endSeq {
+			break
+		}
+
+		msgFrame := d.messageRowToFrame(msg)
+		if msgFrame == nil {
+			continue
+		}
+
+		delay := d.Timing.CalculateRebroadcastDelay()
+		frags := d.Fragmenter.FragmentMessage(msgFrame)
+		if len(frags) > 0 {
+			for i, frag := range frags {
+				fragData, err := json.Marshal(frag.ToDict())
+				if err != nil {
+					d.Logger.Error("failed to marshal fragment", "err", err)
+					continue
+				}
+				fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
+				d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
+			}
+		} else {
+			frameData, err := json.Marshal(msgFrame.ToDict())
+			if err != nil {
+				d.Logger.Error("failed to marshal message frame", "err", err)
+				continue
+			}
+			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
 		}
 	}
 }
