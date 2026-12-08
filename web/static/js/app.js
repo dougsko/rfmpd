@@ -572,17 +572,17 @@ function handleWebSocketMessage(data) {
             }
 
             // Add to local state and display if it's for the current channel
-            app.state.messages.unshift(m);
+            app.state.messages.push(m);
             app.state.messageIds.add(m.id);
 
-            // Cap messages to prevent memory leak
+            // Cap messages to prevent memory leak (remove oldest)
             if (app.state.messages.length > MAX_MESSAGES) {
-                const removed = app.state.messages.splice(MAX_MESSAGES);
+                const removed = app.state.messages.splice(0, app.state.messages.length - MAX_MESSAGES);
                 removed.forEach(msg => app.state.messageIds.delete(msg.id));
             }
 
             if (m.channel === app.state.currentChannel) {
-                prependMessage(m);  // Incremental render (Option E) — don't re-render entire list
+                appendMessage(m);  // Incremental render (chronological — newest at bottom)
                 updateStats();
                 clearUnread(m.channel);
             } else {
@@ -677,7 +677,7 @@ async function loadMessages(before = '', append = false) {
             // Add newly loaded messages to state (dedup via Set)
             const newCount = messages.filter(m => !app.state.messageIds.has(m.id)).length;
             messages.forEach(m => app.state.messageIds.add(m.id));
-            appendOlderMessages(messages);
+            prependOlderMessages(messages);
             app.state.hasMore = newCount > 0;
         } else {
             app.state.messages = messages;
@@ -789,18 +789,18 @@ async function updateStats() {
     }
 }
 
-// sortMessagesByTimestamp returns a new array sorted by timestamp (newest first).
+// sortMessagesByTimestamp returns a new array sorted by timestamp (oldest first - chronological).
 function sortMessagesByTimestamp(messages) {
     return [...messages].sort((a, b) => {
         const ta = parseTimestamp(a.timestamp).getTime();
         const tb = parseTimestamp(b.timestamp).getTime();
-        return tb - ta; // newest first
+        return ta - tb; // oldest first (chronological)
     });
 }
 
 // Render messages — full clear-and-redraw for initial load / channel switch.
-// New WebSocket messages are added incrementally via prependMessage();
-// older-page messages are appended via appendOlderMessages().
+// New WebSocket messages are added incrementally via appendMessage();
+// older-page messages are prepended via prependOlderMessages().
 function renderMessages() {
     const timeline = app.elements.timeline;
 
@@ -818,7 +818,7 @@ function renderMessages() {
         return;
     }
 
-    // Sort by timestamp (newest first) before rendering
+    // Sort by timestamp (oldest first - chronological) before rendering
     const sorted = sortMessagesByTimestamp(app.state.messages);
     sorted.forEach(message => {
         const messageEl = createMessageElement(message);
@@ -826,9 +826,9 @@ function renderMessages() {
     });
 }
 
-// Prepend new message to timeline — used for incremental rendering of new
-// WebSocket messages so we don't re-render the entire list.
-function prependMessage(message) {
+// Append new message to timeline (chronological order — newest at bottom).
+// Used for incremental rendering of new WebSocket messages.
+function appendMessage(message) {
     const messageEl = createMessageElement(message);
     messageEl.classList.add('highlight');
 
@@ -840,18 +840,19 @@ function prependMessage(message) {
         noMessages.remove();
     }
 
-    // Insert at top of timeline (newest first)
-    const firstMessage = timeline.querySelector('.message');
-    if (firstMessage) {
-        timeline.insertBefore(messageEl, firstMessage);
-    } else {
-        timeline.appendChild(messageEl);
+    // Append at bottom (chronological — newest at bottom)
+    timeline.appendChild(messageEl);
+
+    // Auto-scroll to bottom if user was already near bottom
+    const shouldScroll = timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 50;
+    if (shouldScroll) {
+        timeline.scrollTop = timeline.scrollHeight;
     }
 }
 
-// Append older messages below current ones (used for load-more / pagination).
-// Messages are appended in timestamp order so older ones appear below newer ones.
-function appendOlderMessages(messages) {
+// Append older messages above current ones (used for load-more / pagination).
+// Messages are prepended in timestamp order so older ones appear above newer ones.
+function prependOlderMessages(messages) {
     if (!messages || messages.length === 0) return;
 
     const timeline = app.elements.timeline;
@@ -862,17 +863,20 @@ function appendOlderMessages(messages) {
         noMessages.remove();
     }
 
-    // Sort ascending so oldest goes first when appended at bottom
-    const sorted = sortMessagesByTimestamp(messages).reverse(); // oldest first for bottom append
+    // Sort descending so newest goes first when prepended at top
+    const sorted = sortMessagesByTimestamp(messages); // oldest first
 
     const renderedIds = new Set(
         Array.from(timeline.querySelectorAll('.message')).map(el => el.dataset.messageId)
     );
 
-    for (const message of sorted) {
+    // Iterate in reverse (newest first) so prepending maintains order
+    for (let i = sorted.length - 1; i >= 0; i--) {
+        const message = sorted[i];
         if (!renderedIds.has(message.id)) {
             const messageEl = createMessageElement(message);
-            timeline.appendChild(messageEl);
+            timeline.insertBefore(messageEl, timeline.firstChild);
+            renderedIds.add(message.id);
         }
     }
 }
@@ -1124,9 +1128,9 @@ async function sendMessage() {
 
         // Show optimistic message in the UI
         try {
-            app.state.messages.unshift(tempMessage);
+            app.state.messages.push(tempMessage);
             app.state.messageIds.add(tempId);
-            prependMessage(tempMessage);
+            appendMessage(tempMessage);
         } catch (e) {
             console.error('Failed to show optimistic message:', e);
         }
@@ -1172,9 +1176,9 @@ async function sendMessage() {
             } else if (!app.state.messageIds.has(message.id)) {
                 // If not found and not already reconciled via WebSocket, add
                 if (message.channel === app.state.currentChannel) {
-                    app.state.messages.unshift(message);
+                    app.state.messages.push(message);
                     app.state.messageIds.add(message.id);
-                    prependMessage(message);  // Incremental render
+                    appendMessage(message);  // Incremental render (chronological)
                 }
             }
 
@@ -1456,14 +1460,13 @@ function renderSettingsForm(cfg) {
                 </div>
                 <div class="settings-group">
                     <h3>Network</h3>
-                    <label>Direwolf Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
-                    <label>Direwolf Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
+                    <label>KISS Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
+                    <label>KISS Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
                 </div>
                 <div class="settings-group">
                     <h3>Sync</h3>
                     <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
-                    <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
-                    <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
+                    <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 120}" min="5"></label>
                 </div>
                 <div class="settings-group">
                     <h3>Logging</h3>
@@ -1524,8 +1527,7 @@ async function saveSettings() {
         },
         sync: {
             sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
-            sync_interval_min: parseInt(document.getElementById('cfg-sync-interval-min').value) || 30,
-            sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 600
+            sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 120
         },
         logging: {
             level: document.getElementById('cfg-log-level').value
