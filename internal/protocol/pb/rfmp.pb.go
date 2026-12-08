@@ -308,7 +308,9 @@ type Svec struct {
 	FromNode      string                 `protobuf:"bytes,1,opt,name=from_node,json=fromNode,proto3" json:"from_node,omitempty"`
 	Vector        map[string]uint32      `protobuf:"bytes,2,rep,name=vector,proto3" json:"vector,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Gaps          map[string]*GapRanges  `protobuf:"bytes,3,rep,name=gaps,proto3" json:"gaps,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	BloomFilters  map[string][]byte      `protobuf:"bytes,4,rep,name=bloom_filters,json=bloomFilters,proto3" json:"bloom_filters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // node -> bloom filter bytes
+	BloomFilters  map[string][]byte      `protobuf:"bytes,4,rep,name=bloom_filters,json=bloomFilters,proto3" json:"bloom_filters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // node -> full bloom filter bytes
+	BloomDeltas   map[string][]byte      `protobuf:"bytes,5,rep,name=bloom_deltas,json=bloomDeltas,proto3" json:"bloom_deltas,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`    // node -> delta bloom filter bytes
+	DeltaSeq      map[string]uint64      `protobuf:"bytes,6,rep,name=delta_seq,json=deltaSeq,proto3" json:"delta_seq,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`            // node -> delta sequence number
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -367,6 +369,20 @@ func (x *Svec) GetGaps() map[string]*GapRanges {
 func (x *Svec) GetBloomFilters() map[string][]byte {
 	if x != nil {
 		return x.BloomFilters
+	}
+	return nil
+}
+
+func (x *Svec) GetBloomDeltas() map[string][]byte {
+	if x != nil {
+		return x.BloomDeltas
+	}
+	return nil
+}
+
+func (x *Svec) GetDeltaSeq() map[string]uint64 {
+	if x != nil {
+		return x.DeltaSeq
 	}
 	return nil
 }
@@ -472,7 +488,8 @@ type Req struct {
 	FromNode      string                 `protobuf:"bytes,1,opt,name=from_node,json=fromNode,proto3" json:"from_node,omitempty"`
 	TargetNode    string                 `protobuf:"bytes,2,opt,name=target_node,json=targetNode,proto3" json:"target_node,omitempty"`
 	AfterSeq      uint32                 `protobuf:"varint,3,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
-	MessageIds    [][]byte               `protobuf:"bytes,4,rep,name=message_ids,json=messageIds,proto3" json:"message_ids,omitempty"` // Specific message IDs to request
+	MessageIds    [][]byte               `protobuf:"bytes,4,rep,name=message_ids,json=messageIds,proto3" json:"message_ids,omitempty"`          // Specific message IDs to request
+	MissingDeltas []*DeltaGap            `protobuf:"bytes,5,rep,name=missing_deltas,json=missingDeltas,proto3" json:"missing_deltas,omitempty"` // Missing delta sequence ranges
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -535,6 +552,73 @@ func (x *Req) GetMessageIds() [][]byte {
 	return nil
 }
 
+func (x *Req) GetMissingDeltas() []*DeltaGap {
+	if x != nil {
+		return x.MissingDeltas
+	}
+	return nil
+}
+
+type DeltaGap struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Node          string                 `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"`
+	StartSeq      uint64                 `protobuf:"varint,2,opt,name=start_seq,json=startSeq,proto3" json:"start_seq,omitempty"`
+	EndSeq        uint64                 `protobuf:"varint,3,opt,name=end_seq,json=endSeq,proto3" json:"end_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeltaGap) Reset() {
+	*x = DeltaGap{}
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeltaGap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeltaGap) ProtoMessage() {}
+
+func (x *DeltaGap) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeltaGap.ProtoReflect.Descriptor instead.
+func (*DeltaGap) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_pb_rfmp_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *DeltaGap) GetNode() string {
+	if x != nil {
+		return x.Node
+	}
+	return ""
+}
+
+func (x *DeltaGap) GetStartSeq() uint64 {
+	if x != nil {
+		return x.StartSeq
+	}
+	return 0
+}
+
+func (x *DeltaGap) GetEndSeq() uint64 {
+	if x != nil {
+		return x.EndSeq
+	}
+	return 0
+}
+
 var File_internal_protocol_pb_rfmp_proto protoreflect.FileDescriptor
 
 const file_internal_protocol_pb_rfmp_proto_rawDesc = "" +
@@ -561,12 +645,14 @@ const file_internal_protocol_pb_rfmp_proto_rawDesc = "" +
 	"\x06msg_id\x18\x01 \x01(\fR\x05msgId\x12\x10\n" +
 	"\x03idx\x18\x02 \x01(\rR\x03idx\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\rR\x05total\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data\"\x86\x03\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"\xfa\x04\n" +
 	"\x04Svec\x12\x1b\n" +
 	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12.\n" +
 	"\x06vector\x18\x02 \x03(\v2\x16.rfmp.Svec.VectorEntryR\x06vector\x12(\n" +
 	"\x04gaps\x18\x03 \x03(\v2\x14.rfmp.Svec.GapsEntryR\x04gaps\x12A\n" +
-	"\rbloom_filters\x18\x04 \x03(\v2\x1c.rfmp.Svec.BloomFiltersEntryR\fbloomFilters\x1a9\n" +
+	"\rbloom_filters\x18\x04 \x03(\v2\x1c.rfmp.Svec.BloomFiltersEntryR\fbloomFilters\x12>\n" +
+	"\fbloom_deltas\x18\x05 \x03(\v2\x1b.rfmp.Svec.BloomDeltasEntryR\vbloomDeltas\x125\n" +
+	"\tdelta_seq\x18\x06 \x03(\v2\x18.rfmp.Svec.DeltaSeqEntryR\bdeltaSeq\x1a9\n" +
 	"\vVectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\x1aH\n" +
@@ -575,19 +661,30 @@ const file_internal_protocol_pb_rfmp_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x0f.rfmp.GapRangesR\x05value:\x028\x01\x1a?\n" +
 	"\x11BloomFiltersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"2\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\x1a>\n" +
+	"\x10BloomDeltasEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\x1a;\n" +
+	"\rDeltaSeqEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"2\n" +
 	"\bGapRange\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\rR\x05start\x12\x10\n" +
 	"\x03end\x18\x02 \x01(\rR\x03end\"3\n" +
 	"\tGapRanges\x12&\n" +
-	"\x06ranges\x18\x01 \x03(\v2\x0e.rfmp.GapRangeR\x06ranges\"\x81\x01\n" +
+	"\x06ranges\x18\x01 \x03(\v2\x0e.rfmp.GapRangeR\x06ranges\"\xb8\x01\n" +
 	"\x03Req\x12\x1b\n" +
 	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12\x1f\n" +
 	"\vtarget_node\x18\x02 \x01(\tR\n" +
 	"targetNode\x12\x1b\n" +
 	"\tafter_seq\x18\x03 \x01(\rR\bafterSeq\x12\x1f\n" +
 	"\vmessage_ids\x18\x04 \x03(\fR\n" +
-	"messageIdsB/Z-github.com/dougsko/rfmpd/internal/protocol/pbb\x06proto3"
+	"messageIds\x125\n" +
+	"\x0emissing_deltas\x18\x05 \x03(\v2\x0e.rfmp.DeltaGapR\rmissingDeltas\"T\n" +
+	"\bDeltaGap\x12\x12\n" +
+	"\x04node\x18\x01 \x01(\tR\x04node\x12\x1b\n" +
+	"\tstart_seq\x18\x02 \x01(\x04R\bstartSeq\x12\x17\n" +
+	"\aend_seq\x18\x03 \x01(\x04R\x06endSeqB/Z-github.com/dougsko/rfmpd/internal/protocol/pbb\x06proto3"
 
 var (
 	file_internal_protocol_pb_rfmp_proto_rawDescOnce sync.Once
@@ -601,7 +698,7 @@ func file_internal_protocol_pb_rfmp_proto_rawDescGZIP() []byte {
 	return file_internal_protocol_pb_rfmp_proto_rawDescData
 }
 
-var file_internal_protocol_pb_rfmp_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_internal_protocol_pb_rfmp_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_internal_protocol_pb_rfmp_proto_goTypes = []any{
 	(*Frame)(nil),     // 0: rfmp.Frame
 	(*Msg)(nil),       // 1: rfmp.Msg
@@ -610,25 +707,31 @@ var file_internal_protocol_pb_rfmp_proto_goTypes = []any{
 	(*GapRange)(nil),  // 4: rfmp.GapRange
 	(*GapRanges)(nil), // 5: rfmp.GapRanges
 	(*Req)(nil),       // 6: rfmp.Req
-	nil,               // 7: rfmp.Svec.VectorEntry
-	nil,               // 8: rfmp.Svec.GapsEntry
-	nil,               // 9: rfmp.Svec.BloomFiltersEntry
+	(*DeltaGap)(nil),  // 7: rfmp.DeltaGap
+	nil,               // 8: rfmp.Svec.VectorEntry
+	nil,               // 9: rfmp.Svec.GapsEntry
+	nil,               // 10: rfmp.Svec.BloomFiltersEntry
+	nil,               // 11: rfmp.Svec.BloomDeltasEntry
+	nil,               // 12: rfmp.Svec.DeltaSeqEntry
 }
 var file_internal_protocol_pb_rfmp_proto_depIdxs = []int32{
-	1, // 0: rfmp.Frame.msg:type_name -> rfmp.Msg
-	2, // 1: rfmp.Frame.frag:type_name -> rfmp.Frag
-	3, // 2: rfmp.Frame.svec:type_name -> rfmp.Svec
-	6, // 3: rfmp.Frame.req:type_name -> rfmp.Req
-	7, // 4: rfmp.Svec.vector:type_name -> rfmp.Svec.VectorEntry
-	8, // 5: rfmp.Svec.gaps:type_name -> rfmp.Svec.GapsEntry
-	9, // 6: rfmp.Svec.bloom_filters:type_name -> rfmp.Svec.BloomFiltersEntry
-	4, // 7: rfmp.GapRanges.ranges:type_name -> rfmp.GapRange
-	5, // 8: rfmp.Svec.GapsEntry.value:type_name -> rfmp.GapRanges
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	9, // [9:9] is the sub-list for extension type_name
-	9, // [9:9] is the sub-list for extension extendee
-	0, // [0:9] is the sub-list for field type_name
+	1,  // 0: rfmp.Frame.msg:type_name -> rfmp.Msg
+	2,  // 1: rfmp.Frame.frag:type_name -> rfmp.Frag
+	3,  // 2: rfmp.Frame.svec:type_name -> rfmp.Svec
+	6,  // 3: rfmp.Frame.req:type_name -> rfmp.Req
+	8,  // 4: rfmp.Svec.vector:type_name -> rfmp.Svec.VectorEntry
+	9,  // 5: rfmp.Svec.gaps:type_name -> rfmp.Svec.GapsEntry
+	10, // 6: rfmp.Svec.bloom_filters:type_name -> rfmp.Svec.BloomFiltersEntry
+	11, // 7: rfmp.Svec.bloom_deltas:type_name -> rfmp.Svec.BloomDeltasEntry
+	12, // 8: rfmp.Svec.delta_seq:type_name -> rfmp.Svec.DeltaSeqEntry
+	4,  // 9: rfmp.GapRanges.ranges:type_name -> rfmp.GapRange
+	7,  // 10: rfmp.Req.missing_deltas:type_name -> rfmp.DeltaGap
+	5,  // 11: rfmp.Svec.GapsEntry.value:type_name -> rfmp.GapRanges
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_internal_protocol_pb_rfmp_proto_init() }
@@ -648,7 +751,7 @@ func file_internal_protocol_pb_rfmp_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protocol_pb_rfmp_proto_rawDesc), len(file_internal_protocol_pb_rfmp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -3,11 +3,11 @@ package sync
 import (
 	"encoding/hex"
 	"hash/fnv"
+	"math"
 )
 
 // BloomFilter is a simple bloom filter implementation for message ID set membership.
 // Uses 2 hash functions (k=2) for a good balance of size vs false positive rate.
-// With 1024 bytes (8192 bits) and 2 hashes, false positive rate ~0.4% at 1000 elements.
 type BloomFilter struct {
 	bits []byte
 	k    int // number of hash functions
@@ -69,20 +69,37 @@ func (b *BloomFilter) ToBytes() []byte {
 }
 
 // FromBytes loads a bloom filter from raw bytes.
+// Resizes the filter if the input size differs.
 func (b *BloomFilter) FromBytes(data []byte) {
 	if len(data) != len(b.bits) {
-		// Resize if needed
 		b.bits = make([]byte, len(data))
 		b.m = len(data) * 8
 	}
 	copy(b.bits, data)
 }
 
+// SizeBytes returns the filter size in bytes.
+func (b *BloomFilter) SizeBytes() int {
+	return len(b.bits)
+}
+
+// EstimatedFalsePositiveRate returns the approximate false positive rate
+// for the current filter with n elements.
+func (b *BloomFilter) EstimatedFalsePositiveRate(n int) float64 {
+	if n == 0 {
+		return 0
+	}
+	k := float64(b.k)
+	m := float64(b.m)
+	// p ≈ (1 - e^(-k*n/m))^k
+	return math.Pow(1-math.Exp(-k*float64(n)/m), k)
+}
+
 // hash computes two 32-bit hash values using FNV-1a.
 func (b *BloomFilter) hash(data []byte) (uint32, uint32) {
 	h1 := fnv.New32a()
 	h1.Write(data)
-	h1.Write([]byte{0x01}) // Different seed for second hash
+	h1.Write([]byte{0x01})
 	v1 := h1.Sum32()
 
 	h2 := fnv.New32a()
@@ -99,4 +116,53 @@ func (b *BloomFilter) setBit(pos uint32) {
 
 func (b *BloomFilter) getBit(pos uint32) bool {
 	return (b.bits[pos/8] & (1 << (pos % 8))) != 0
+}
+
+// ComputeOptimalSize calculates the optimal bloom filter size in bytes
+// for a given number of elements to maintain target FPR.
+// Uses k=2, target FPR=1% (0.01).
+// Formula: m = -n * ln(p) / (ln(2)^2) ≈ 9.6 * n bits
+func ComputeOptimalSize(messageCount int) int {
+	if messageCount <= 0 {
+		return 1024 // 1KB minimum
+	}
+	bits := int(math.Ceil(9.6 * float64(messageCount)))
+	bytes := (bits + 7) / 8
+	// Round up to power of 2
+	bytes = nextPowerOfTwo(bytes)
+	// Clamp between 1KB and 64KB
+	if bytes < 1024 {
+		bytes = 1024
+	}
+	if bytes > 65536 {
+		bytes = 65536
+	}
+	return bytes
+}
+
+// nextPowerOfTwo returns the next power of 2 >= n
+func nextPowerOfTwo(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	n--
+	n |= n >> 1
+	n |= n >> 2
+	n |= n >> 4
+	n |= n >> 8
+	n |= n >> 16
+	return n + 1
+}
+
+// FilterCapacity returns the approximate number of elements
+// this filter can hold while maintaining ~1% FPR.
+func (b *BloomFilter) FilterCapacity() int {
+	// For k=2, p=0.01: n ≈ m / 9.6
+	return b.m / 10
+}
+
+// ShouldResize returns true if the filter should be resized
+// based on current element count (at 70% capacity).
+func (b *BloomFilter) ShouldResize(elementCount int) bool {
+	return elementCount > b.FilterCapacity()*7/10
 }

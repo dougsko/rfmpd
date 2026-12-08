@@ -163,18 +163,28 @@ func FRAGFromDict(d map[string]string) (*FRAG, error) {
 	}, nil
 }
 
-// SVEC represents a state vector broadcast carrying the sender's view of network sequence numbers.
-// Uses bloom filters for efficient message ID set representation.
+// GapRange represents a contiguous range of missing sequence numbers (legacy).
 type GapRange struct {
 	Start int
 	End   int
 }
 
+// DeltaGap represents a range of missing delta sequence numbers for a node.
+type DeltaGap struct {
+	Node     string
+	StartSeq uint64
+	EndSeq   uint64
+}
+
+// SVEC represents a state vector broadcast carrying the sender's view of network sequence numbers.
+// Uses bloom filters for efficient message ID set representation with delta sync support.
 type SVEC struct {
 	FromNode    string
 	Vector      map[string]int          // Legacy vector clock (for backward compat)
 	Gaps        map[string][]GapRange   // Legacy gap ranges (for backward compat)
-	BloomFilters map[string]string      // node -> base64 encoded bloom filter bytes
+	BloomFull   map[string]string       // node -> base64 encoded full bloom filter bytes
+	BloomDelta  map[string]string       // node -> base64 encoded delta bloom filter bytes
+	DeltaSeq    map[string]uint64       // node -> delta sequence number
 }
 
 func (s *SVEC) Type() FrameType { return FrameTypeSVEC }
@@ -206,12 +216,26 @@ func (s *SVEC) ToDict() map[string]string {
 		}
 		d["gaps"] = strings.Join(gapEntries, ",")
 	}
-	if len(s.BloomFilters) > 0 {
-		bloomEntries := make([]string, 0, len(s.BloomFilters))
-		for node, bloomB64 := range s.BloomFilters {
+	if len(s.BloomFull) > 0 {
+		bloomEntries := make([]string, 0, len(s.BloomFull))
+		for node, bloomB64 := range s.BloomFull {
 			bloomEntries = append(bloomEntries, fmt.Sprintf("%s:%s", node, bloomB64))
 		}
 		d["bloom"] = strings.Join(bloomEntries, ",")
+	}
+	if len(s.BloomDelta) > 0 {
+		deltaEntries := make([]string, 0, len(s.BloomDelta))
+		for node, deltaB64 := range s.BloomDelta {
+			deltaEntries = append(deltaEntries, fmt.Sprintf("%s:%s", node, deltaB64))
+		}
+		d["bloom_delta"] = strings.Join(deltaEntries, ",")
+	}
+	if len(s.DeltaSeq) > 0 {
+		seqEntries := make([]string, 0, len(s.DeltaSeq))
+		for node, seq := range s.DeltaSeq {
+			seqEntries = append(seqEntries, fmt.Sprintf("%s:%d", node, seq))
+		}
+		d["delta_seq"] = strings.Join(seqEntries, ",")
 	}
 	return d
 }
@@ -268,7 +292,7 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 		}
 	}
 
-	bloomFilters := make(map[string]string)
+	bloomFull := make(map[string]string)
 	bloomStr := d["bloom"]
 	if bloomStr != "" {
 		for _, entry := range strings.Split(bloomStr, ",") {
@@ -278,25 +302,60 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 			lastColon := strings.LastIndex(entry, ":")
 			callsign := entry[:lastColon]
 			bloomB64 := entry[lastColon+1:]
-			bloomFilters[callsign] = bloomB64
+			bloomFull[callsign] = bloomB64
+		}
+	}
+
+	bloomDelta := make(map[string]string)
+	deltaStr := d["bloom_delta"]
+	if deltaStr != "" {
+		for _, entry := range strings.Split(deltaStr, ",") {
+			if !strings.Contains(entry, ":") {
+				continue
+			}
+			lastColon := strings.LastIndex(entry, ":")
+			callsign := entry[:lastColon]
+			deltaB64 := entry[lastColon+1:]
+			bloomDelta[callsign] = deltaB64
+		}
+	}
+
+	deltaSeq := make(map[string]uint64)
+	deltaSeqStr := d["delta_seq"]
+	if deltaSeqStr != "" {
+		for _, entry := range strings.Split(deltaSeqStr, ",") {
+			if !strings.Contains(entry, ":") {
+				continue
+			}
+			lastColon := strings.LastIndex(entry, ":")
+			callsign := entry[:lastColon]
+			seqStr := entry[lastColon+1:]
+			seq, err := strconv.ParseUint(seqStr, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("invalid delta seq: %s", entry)
+			}
+			deltaSeq[callsign] = seq
 		}
 	}
 
 	return &SVEC{
-		FromNode:     fromNode,
-		Vector:       vector,
-		Gaps:         gaps,
-		BloomFilters: bloomFilters,
+		FromNode:    fromNode,
+		Vector:      vector,
+		Gaps:        gaps,
+		BloomFull:   bloomFull,
+		BloomDelta:  bloomDelta,
+		DeltaSeq:    deltaSeq,
 	}, nil
 }
 
 // REQ represents a request for messages from a specific node.
-// Can request by sequence (legacy) or by specific message IDs (new).
+// Can request by sequence (legacy), by specific message IDs, or by missing delta sequences.
 type REQ struct {
-	FromNode    string
-	TargetNode  string
-	AfterSeq    int            // Legacy: request messages after this sequence
-	MessageIDs  [][6]byte      // New: request specific message IDs
+	FromNode      string
+	TargetNode    string
+	AfterSeq      int            // Legacy: request messages after this sequence
+	MessageIDs    [][6]byte      // New: request specific message IDs
+	MissingDeltas []DeltaGap     // New: request missing delta sequence ranges
 }
 
 func (r *REQ) Type() FrameType { return FrameTypeREQ }
@@ -315,6 +374,13 @@ func (r *REQ) ToDict() map[string]string {
 			idStrs[i] = IDToHex(id)
 		}
 		d["ids"] = strings.Join(idStrs, ",")
+	}
+	if len(r.MissingDeltas) > 0 {
+		gapStrs := make([]string, len(r.MissingDeltas))
+		for i, gap := range r.MissingDeltas {
+			gapStrs[i] = fmt.Sprintf("%s:%d-%d", gap.Node, gap.StartSeq, gap.EndSeq)
+		}
+		d["missing_deltas"] = strings.Join(gapStrs, ",")
 	}
 	return d
 }
@@ -348,11 +414,35 @@ func REQFromDict(d map[string]string) (*REQ, error) {
 		}
 	}
 
+	var missingDeltas []DeltaGap
+	if deltasStr, ok := d["missing_deltas"]; ok && deltasStr != "" {
+		for _, entry := range strings.Split(deltasStr, ",") {
+			// Format: node:start-end
+			parts := strings.Split(entry, ":")
+			if len(parts) != 2 {
+				continue
+			}
+			node := parts[0]
+			rangeParts := strings.Split(parts[1], "-")
+			if len(rangeParts) != 2 {
+				continue
+			}
+			startSeq, _ := strconv.ParseUint(rangeParts[0], 10, 64)
+			endSeq, _ := strconv.ParseUint(rangeParts[1], 10, 64)
+			missingDeltas = append(missingDeltas, DeltaGap{
+				Node:     node,
+				StartSeq: startSeq,
+				EndSeq:   endSeq,
+			})
+		}
+	}
+
 	return &REQ{
-		FromNode:   fromNode,
-		TargetNode: targetNode,
-		AfterSeq:   afterSeq,
-		MessageIDs: messageIDs,
+		FromNode:      fromNode,
+		TargetNode:    targetNode,
+		AfterSeq:      afterSeq,
+		MessageIDs:    messageIDs,
+		MissingDeltas: missingDeltas,
 	}, nil
 }
 

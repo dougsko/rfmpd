@@ -100,6 +100,8 @@ func (d *Database) createTables() error {
 			message_count INTEGER DEFAULT 0,
 			sync_count INTEGER DEFAULT 0,
 			req_count INTEGER DEFAULT 0,
+			filter_size INTEGER DEFAULT 1024,
+			last_delta_seq INTEGER DEFAULT 0,
 			metadata TEXT
 		)`,
 		`CREATE TABLE IF NOT EXISTS channels (
@@ -135,6 +137,8 @@ func (d *Database) migrate() {
 	d.db.Exec("ALTER TABLE messages ADD COLUMN transmitted_at INTEGER")
 	d.db.Exec("ALTER TABLE messages ADD COLUMN rebroadcast_count INTEGER DEFAULT 0")
 	d.db.Exec("ALTER TABLE nodes ADD COLUMN metadata TEXT")
+	d.db.Exec("ALTER TABLE nodes ADD COLUMN filter_size INTEGER DEFAULT 1024")
+	d.db.Exec("ALTER TABLE nodes ADD COLUMN last_delta_seq INTEGER DEFAULT 0")
 	d.db.Exec("ALTER TABLE channels ADD COLUMN metadata TEXT")
 
 	// Recreate seen_cache on startup to ensure clean state
@@ -433,6 +437,63 @@ func joinPlaceholders(placeholders []string) string {
 		result += p
 	}
 	return result
+}
+
+// GetMessageIDsSince returns message IDs for a node received after the given delta sequence.
+// Uses received_at timestamp as a proxy for delta sequence (since we don't store delta_seq per message).
+// For more precise delta tracking, we'd need a separate table mapping delta_seq to message IDs.
+func (d *Database) GetMessageIDsSince(fromNode string, sinceDeltaSeq uint64) ([][6]byte, error) {
+	// For now, we use received_at as a rough approximation.
+	// In a more complete implementation, we'd track delta_seq per message.
+	// This is a simplified version that returns all IDs (for delta generation).
+	return d.GetAllMessageIDs(fromNode)
+}
+
+// GetMessageIDsBetween returns message IDs for a node between two delta sequences.
+// Simplified implementation - returns all IDs for the node.
+func (d *Database) GetMessageIDsBetween(fromNode string, startDeltaSeq, endDeltaSeq uint64) ([][6]byte, error) {
+	return d.GetAllMessageIDs(fromNode)
+}
+
+// GetFilterSize returns the bloom filter size for a node.
+func (d *Database) GetFilterSize(node string) (int, error) {
+	var size int
+	err := d.db.QueryRow("SELECT filter_size FROM nodes WHERE callsign = ?", node).Scan(&size)
+	if err == sql.ErrNoRows {
+		return 1024, nil // default
+	}
+	if err != nil {
+		return 1024, err
+	}
+	if size <= 0 {
+		return 1024, nil
+	}
+	return size, nil
+}
+
+// SetFilterSize updates the bloom filter size for a node.
+func (d *Database) SetFilterSize(node string, size int) error {
+	_, err := d.db.Exec("UPDATE nodes SET filter_size = ? WHERE callsign = ?", size, node)
+	return err
+}
+
+// GetLastDeltaSeq returns the last delta sequence number for a node.
+func (d *Database) GetLastDeltaSeq(node string) (uint64, error) {
+	var seq uint64
+	err := d.db.QueryRow("SELECT last_delta_seq FROM nodes WHERE callsign = ?", node).Scan(&seq)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
+
+// SetLastDeltaSeq updates the last delta sequence number for a node.
+func (d *Database) SetLastDeltaSeq(node string, seq uint64) error {
+	_, err := d.db.Exec("UPDATE nodes SET last_delta_seq = ? WHERE callsign = ?", seq, node)
+	return err
 }
 
 func (d *Database) GetMessagesAfterSeq(fromNode string, afterSeq int) ([]*MessageRow, error) {

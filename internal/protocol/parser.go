@@ -165,11 +165,10 @@ func svecToPB(s *SVEC) *pb.Svec {
 		}
 	}
 
-	// Add bloom filters
-	var bloomFilters map[string][]byte
-	if len(s.BloomFilters) > 0 {
-		bloomFilters = make(map[string][]byte, len(s.BloomFilters))
-		for node, bloomB64 := range s.BloomFilters {
+	bloomFilters := make(map[string][]byte)
+	if len(s.BloomFull) > 0 {
+		bloomFilters = make(map[string][]byte, len(s.BloomFull))
+		for node, bloomB64 := range s.BloomFull {
 			bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
 			if err == nil {
 				bloomFilters[node] = bloomBytes
@@ -177,11 +176,32 @@ func svecToPB(s *SVEC) *pb.Svec {
 		}
 	}
 
+	bloomDeltas := make(map[string][]byte)
+	if len(s.BloomDelta) > 0 {
+		bloomDeltas = make(map[string][]byte, len(s.BloomDelta))
+		for node, deltaB64 := range s.BloomDelta {
+			deltaBytes, err := base64.StdEncoding.DecodeString(deltaB64)
+			if err == nil {
+				bloomDeltas[node] = deltaBytes
+			}
+		}
+	}
+
+	deltaSeq := make(map[string]uint64)
+	if len(s.DeltaSeq) > 0 {
+		deltaSeq = make(map[string]uint64, len(s.DeltaSeq))
+		for node, seq := range s.DeltaSeq {
+			deltaSeq[node] = seq
+		}
+	}
+
 	return &pb.Svec{
-		FromNode:      s.FromNode,
-		Vector:        vec,
-		Gaps:          gaps,
-		BloomFilters:  bloomFilters,
+		FromNode:     s.FromNode,
+		Vector:       vec,
+		Gaps:         gaps,
+		BloomFilters: bloomFilters,
+		BloomDeltas:  bloomDeltas,
+		DeltaSeq:     deltaSeq,
 	}
 }
 
@@ -202,18 +222,34 @@ func svecFromPB(p *pb.Svec) (*SVEC, error) {
 		}
 	}
 
-	bloomFilters := make(map[string]string)
+	bloomFull := make(map[string]string)
 	if p.BloomFilters != nil {
 		for node, bloomBytes := range p.BloomFilters {
-			bloomFilters[node] = base64.StdEncoding.EncodeToString(bloomBytes)
+			bloomFull[node] = base64.StdEncoding.EncodeToString(bloomBytes)
+		}
+	}
+
+	bloomDelta := make(map[string]string)
+	if p.BloomDeltas != nil {
+		for node, deltaBytes := range p.BloomDeltas {
+			bloomDelta[node] = base64.StdEncoding.EncodeToString(deltaBytes)
+		}
+	}
+
+	deltaSeq := make(map[string]uint64)
+	if p.DeltaSeq != nil {
+		for node, seq := range p.DeltaSeq {
+			deltaSeq[node] = seq
 		}
 	}
 
 	return &SVEC{
-		FromNode:     p.FromNode,
-		Vector:       vec,
-		Gaps:         gaps,
-		BloomFilters: bloomFilters,
+		FromNode:    p.FromNode,
+		Vector:      vec,
+		Gaps:        gaps,
+		BloomFull:   bloomFull,
+		BloomDelta:  bloomDelta,
+		DeltaSeq:    deltaSeq,
 	}, nil
 }
 
@@ -222,11 +258,22 @@ func reqToPB(r *REQ) *pb.Req {
 	for i, id := range r.MessageIDs {
 		messageIDs[i] = id[:]
 	}
+
+	missingDeltas := make([]*pb.DeltaGap, len(r.MissingDeltas))
+	for i, gap := range r.MissingDeltas {
+		missingDeltas[i] = &pb.DeltaGap{
+			Node:     gap.Node,
+			StartSeq: gap.StartSeq,
+			EndSeq:   gap.EndSeq,
+		}
+	}
+
 	return &pb.Req{
-		FromNode:    r.FromNode,
-		TargetNode:  r.TargetNode,
-		AfterSeq:    uint32(r.AfterSeq),
-		MessageIds:  messageIDs,
+		FromNode:      r.FromNode,
+		TargetNode:    r.TargetNode,
+		AfterSeq:      uint32(r.AfterSeq),
+		MessageIds:    messageIDs,
+		MissingDeltas: missingDeltas,
 	}
 }
 
@@ -239,10 +286,21 @@ func reqFromPB(p *pb.Req) (*REQ, error) {
 			messageIDs = append(messageIDs, id)
 		}
 	}
+
+	var missingDeltas []DeltaGap
+	for _, gap := range p.MissingDeltas {
+		missingDeltas = append(missingDeltas, DeltaGap{
+			Node:     gap.Node,
+			StartSeq: gap.StartSeq,
+			EndSeq:   gap.EndSeq,
+		})
+	}
+
 	return &REQ{
-		FromNode:    p.FromNode,
-		TargetNode:  p.TargetNode,
-		AfterSeq:    int(p.AfterSeq),
-		MessageIDs:  messageIDs,
+		FromNode:      p.FromNode,
+		TargetNode:    p.TargetNode,
+		AfterSeq:      int(p.AfterSeq),
+		MessageIDs:    messageIDs,
+		MissingDeltas: missingDeltas,
 	}, nil
 }

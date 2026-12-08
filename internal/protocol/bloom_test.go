@@ -7,7 +7,7 @@ import (
 	"github.com/dougsko/rfmpd/internal/sync"
 )
 
-func TestSVEC_BloomFilters(t *testing.T) {
+func TestSVEC_BloomFull(t *testing.T) {
 	// Create a bloom filter with some test IDs
 	bloom := sync.NewBloomFilter(1024)
 	id1 := [6]byte{1, 2, 3, 4, 5, 6}
@@ -19,7 +19,7 @@ func TestSVEC_BloomFilters(t *testing.T) {
 	svec := &SVEC{
 		FromNode: "K3DEP",
 		Vector:   map[string]int{"K3DEP": 10},
-		BloomFilters: map[string]string{
+		BloomFull: map[string]string{
 			"K3DEP-1": bloomB64,
 		},
 	}
@@ -42,12 +42,12 @@ func TestSVEC_BloomFilters(t *testing.T) {
 	if svec2.FromNode != "K3DEP" {
 		t.Errorf("from mismatch after deserialize: %s", svec2.FromNode)
 	}
-	if len(svec2.BloomFilters) != 1 {
-		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFilters))
+	if len(svec2.BloomFull) != 1 {
+		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFull))
 	}
 
 	// Verify bloom filter content
-	bloomBytes, err := base64.StdEncoding.DecodeString(svec2.BloomFilters["K3DEP-1"])
+	bloomBytes, err := base64.StdEncoding.DecodeString(svec2.BloomFull["K3DEP-1"])
 	if err != nil {
 		t.Fatal(err)
 	}

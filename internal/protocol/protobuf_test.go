@@ -7,11 +7,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestSVEC_Protobuf_BloomFilters(t *testing.T) {
+func TestSVEC_Protobuf_BloomFull(t *testing.T) {
 	svec := &SVEC{
 		FromNode: "K3DEP",
 		Vector:   map[string]int{"K3DEP": 10},
-		BloomFilters: map[string]string{
+		BloomFull: map[string]string{
 			"K3DEP-1": "YQ==", // base64 encoded "a"
 		},
 	}
@@ -37,11 +37,11 @@ func TestSVEC_Protobuf_BloomFilters(t *testing.T) {
 	if svec2.FromNode != "K3DEP" {
 		t.Errorf("FromNode mismatch: %s", svec2.FromNode)
 	}
-	if len(svec2.BloomFilters) != 1 {
-		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFilters))
+	if len(svec2.BloomFull) != 1 {
+		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFull))
 	}
-	if svec2.BloomFilters["K3DEP-1"] != "YQ==" {
-		t.Errorf("bloom filter content mismatch: %s", svec2.BloomFilters["K3DEP-1"])
+	if svec2.BloomFull["K3DEP-1"] != "YQ==" {
+		t.Errorf("bloom filter content mismatch: %s", svec2.BloomFull["K3DEP-1"])
 	}
 }
 
@@ -92,7 +92,7 @@ func TestFullFrame_Protobuf_RoundTrip(t *testing.T) {
 	svec := &SVEC{
 		FromNode: "K3DEP",
 		Vector:   map[string]int{"K3DEP": 10},
-		BloomFilters: map[string]string{
+		BloomFull: map[string]string{
 			"K3DEP-1": "YQ==",
 		},
 	}
@@ -115,8 +115,8 @@ func TestFullFrame_Protobuf_RoundTrip(t *testing.T) {
 	if svec2.FromNode != "K3DEP" {
 		t.Errorf("FromNode mismatch: %s", svec2.FromNode)
 	}
-	if len(svec2.BloomFilters) != 1 {
-		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFilters))
+	if len(svec2.BloomFull) != 1 {
+		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFull))
 	}
 
 	// Test REQ

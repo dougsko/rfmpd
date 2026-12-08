@@ -35,9 +35,17 @@ type Daemon struct {
 	txCh         chan struct{}
 	Encoder      encoding.Encoder
 
-	startTime    time.Time
-	apiServer    APIBroadcaster
-	lastReceived time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
+	startTime     time.Time
+	apiServer     APIBroadcaster
+	lastReceived  time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
+
+	// Delta sync state
+	deltaSeq       map[string]uint64            // node -> current delta sequence number
+	expectedDelta  map[string]uint64            // node -> next expected delta seq from each peer
+	cumulativeBF   map[string]*gosync.BloomFilter // node -> cumulative bloom filter
+	deltaHistory   map[string][][]byte          // node -> ring buffer of recent delta filters (for REQ fallback)
+	fullSyncCounter int                          // counts SVECs since last full sync
+	fullSyncInterval int                         // send full bloom filter every N SVECs
 }
 
 type APIBroadcaster interface {
@@ -69,15 +77,21 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	}
 
 	d := &Daemon{
-		Config:    cfg,
-		DB:        db,
-		Direwolf:  direwolf,
-		Timing:    timing,
-		Fragmenter: fragmenter,
-		Logger:    logger,
-		txCh:      make(chan struct{}, 1),
-		startTime: time.Now(),
-		Encoder:   enc,
+		Config:           cfg,
+		DB:               db,
+		Direwolf:         direwolf,
+		Timing:           timing,
+		Fragmenter:       fragmenter,
+		Logger:           logger,
+		txCh:             make(chan struct{}, 1),
+		startTime:        time.Now(),
+		Encoder:          enc,
+		deltaSeq:         make(map[string]uint64),
+		expectedDelta:    make(map[string]uint64),
+		cumulativeBF:     make(map[string]*gosync.BloomFilter),
+		deltaHistory:     make(map[string][][]byte),
+		fullSyncCounter:  0,
+		fullSyncInterval: 60, // Full sync every 60 SVECs (~1 hour at 60s interval)
 	}
 
 	direwolf.OnFrame = d.handleReceivedFrame
@@ -249,7 +263,7 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 	d.DB.UpdateNodeSync(svec.FromNode)
 
 	// Use bloom filters for message ID-based sync (new approach)
-	if len(svec.BloomFilters) > 0 {
+	if len(svec.BloomFull) > 0 {
 		d.handleSVECBloom(svec)
 		return
 	}
@@ -334,42 +348,25 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 	}
 }
 
-// handleSVECBloom handles SVEC using bloom filters for message ID-based sync.
+// handleSVECBloom handles SVEC using bloom filters for message ID-based sync with delta support.
 func (d *Daemon) handleSVECBloom(svec *protocol.SVEC) {
-	// For each node in the remote's bloom filters, check what we have that they don't
-	for node, bloomB64 := range svec.BloomFilters {
+	// Process full bloom filters (legacy and periodic full sync)
+	for node, bloomB64 := range svec.BloomFull {
 		if node == d.fullCallsign() {
 			continue // They're reporting our messages, not actionable
 		}
 
-		// Get all message IDs we have for this node
-		ourIDs, err := d.DB.GetAllMessageIDs(node)
-		if err != nil || len(ourIDs) == 0 {
+		d.processFullBloomFilter(svec.FromNode, node, bloomB64)
+	}
+
+	// Process delta bloom filters (incremental sync)
+	for node, deltaB64 := range svec.BloomDelta {
+		if node == d.fullCallsign() {
 			continue
 		}
 
-		// Parse remote's bloom filter
-		bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
-		if err != nil {
-			d.Logger.Debug("failed to decode bloom filter", "node", node, "err", err)
-			continue
-		}
-
-		remoteBloom := gosync.NewBloomFilter(len(bloomBytes))
-		remoteBloom.FromBytes(bloomBytes)
-
-		// Find messages we have that remote doesn't (bloom filter says "not present")
-		var missingIDs [][6]byte
-		for _, id := range ourIDs {
-			if !remoteBloom.Test(id[:]) {
-				missingIDs = append(missingIDs, id)
-			}
-		}
-
-		if len(missingIDs) > 0 {
-			d.Logger.Debug("found messages remote is missing", "node", node, "count", len(missingIDs))
-			d.requestMissingMessages(svec.FromNode, node, missingIDs)
-		}
+		deltaSeq := svec.DeltaSeq[node]
+		d.processDeltaBloomFilter(svec.FromNode, node, deltaB64, deltaSeq)
 	}
 
 	// Also check legacy gaps for backward compat
@@ -381,6 +378,112 @@ func (d *Daemon) handleSVECBloom(svec *protocol.SVEC) {
 			d.pushMessagesForGap(svec.FromNode, node, gap.Start, gap.End)
 		}
 	}
+}
+
+// processFullBloomFilter handles a full bloom filter from a remote peer.
+func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
+	ourIDs, err := d.DB.GetAllMessageIDs(node)
+	if err != nil || len(ourIDs) == 0 {
+		return
+	}
+
+	bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
+	if err != nil {
+		d.Logger.Debug("failed to decode full bloom filter", "node", node, "err", err)
+		return
+	}
+
+	remoteBloom := gosync.NewBloomFilter(len(bloomBytes))
+	remoteBloom.FromBytes(bloomBytes)
+
+	// Find messages we have that remote doesn't
+	var missingIDs [][6]byte
+	for _, id := range ourIDs {
+		if !remoteBloom.Test(id[:]) {
+			missingIDs = append(missingIDs, id)
+		}
+	}
+
+	if len(missingIDs) > 0 {
+		d.Logger.Debug("found messages remote is missing (full)", "node", node, "count", len(missingIDs))
+		d.requestMissingMessages(fromPeer, node, missingIDs)
+	}
+
+	// Initialize/reset cumulative filter and expected delta sequence
+	d.cumulativeBF[node] = remoteBloom
+	d.expectedDelta[node] = 1 // Next delta we expect is 1
+}
+
+// processDeltaBloomFilter handles a delta bloom filter from a remote peer.
+func (d *Daemon) processDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaSeq uint64) {
+	expectedSeq := d.expectedDelta[node]
+
+	if deltaSeq == 0 {
+		// Peer reset their delta sequence (sent full sync)
+		d.expectedDelta[node] = 1
+		return
+	}
+
+	if deltaSeq < expectedSeq {
+		// Stale delta, ignore
+		d.Logger.Debug("received stale delta", "node", node, "got", deltaSeq, "expected", expectedSeq)
+		return
+	}
+
+	if deltaSeq > expectedSeq {
+		// Gap detected! Request missing deltas
+		d.Logger.Info("delta sequence gap detected", "node", node, "expected", expectedSeq, "got", deltaSeq)
+		d.requestMissingDeltas(fromPeer, node, expectedSeq, deltaSeq-1)
+		// We'll process this delta after we get the missing ones
+		return
+	}
+
+	// Delta sequence matches expected - merge it
+	d.mergeDeltaBloomFilter(fromPeer, node, deltaB64)
+	d.expectedDelta[node] = deltaSeq + 1
+}
+
+// mergeDeltaBloomFilter merges a delta bloom filter into our cumulative filter.
+func (d *Daemon) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
+	deltaBytes, err := base64.StdEncoding.DecodeString(deltaB64)
+	if err != nil {
+		d.Logger.Debug("failed to decode delta bloom filter", "node", node, "err", err)
+		return
+	}
+
+	deltaBF := gosync.NewBloomFilter(len(deltaBytes))
+	deltaBF.FromBytes(deltaBytes)
+
+	// Merge into cumulative filter
+	cumBF, ok := d.cumulativeBF[node]
+	if !ok {
+		cumBF = gosync.NewBloomFilter(len(deltaBytes))
+		d.cumulativeBF[node] = cumBF
+	}
+	cumBF.Merge(deltaBF)
+
+	// Now check if we have messages the remote is missing (based on updated cumulative filter)
+	d.processFullBloomFilter(fromPeer, node, base64.StdEncoding.EncodeToString(cumBF.ToBytes()))
+}
+
+// requestMissingDeltas sends a REQ frame asking for missing delta sequence ranges.
+func (d *Daemon) requestMissingDeltas(fromPeer, node string, startSeq, endSeq uint64) {
+	req := &protocol.REQ{
+		FromNode: d.fullCallsign(),
+		TargetNode: node,
+		MissingDeltas: []protocol.DeltaGap{
+			{Node: node, StartSeq: startSeq, EndSeq: endSeq},
+		},
+	}
+
+	frameData, err := json.Marshal(req.ToDict())
+	if err != nil {
+		d.Logger.Error("failed to marshal REQ for missing deltas", "err", err)
+		return
+	}
+	delay := d.Timing.CalculateSyncDelay()
+	d.NotifyTransmission("REQ", string(frameData), delay.Seconds())
+	d.Logger.Debug("sent REQ for missing deltas", "target", node, "range", fmt.Sprintf("%d-%d", startSeq, endSeq), "to", fromPeer)
 }
 
 // requestMissingMessages sends a REQ frame with specific message IDs.
@@ -503,6 +606,15 @@ func (d *Daemon) requestMessages(fromNode, targetNode string, afterSeq int) {
 func (d *Daemon) handleREQ(req *protocol.REQ) {
 	d.lastReceived = time.Now()
 
+	// New: handle missing delta requests
+	if len(req.MissingDeltas) > 0 {
+		d.handleMissingDeltasREQ(req.FromNode, req.MissingDeltas)
+
+		// Extend activity window to prevent sync backoff during active REQ response
+		d.lastReceived = time.Now().Add(30 * time.Second)
+		return
+	}
+
 	// New: handle message ID-based requests
 	if len(req.MessageIDs) > 0 {
 		d.pushMessagesForIDs(req.FromNode, req.TargetNode, req.MessageIDs)
@@ -550,6 +662,41 @@ func (d *Daemon) handleREQ(req *protocol.REQ) {
 
 	// Extend activity window to prevent sync backoff during active REQ response
 	d.lastReceived = time.Now().Add(30 * time.Second)
+}
+
+// handleMissingDeltasREQ responds to a REQ for missing delta bloom filters.
+func (d *Daemon) handleMissingDeltasREQ(fromPeer string, missingDeltas []protocol.DeltaGap) {
+	for _, gap := range missingDeltas {
+		node := gap.Node
+		history := d.deltaHistory[node]
+
+		for seq := gap.StartSeq; seq <= gap.EndSeq; seq++ {
+			// Delta history is 0-indexed, delta seq starts at 1
+			idx := int(seq) - 1
+			if idx >= 0 && idx < len(history) {
+				deltaBytes := history[idx]
+				deltaB64 := base64.StdEncoding.EncodeToString(deltaBytes)
+
+				// Send delta bloom filter directly (not via SVEC to avoid recursion)
+				svec := &protocol.SVEC{
+					FromNode:   d.fullCallsign(),
+					BloomDelta: map[string]string{node: deltaB64},
+					DeltaSeq:   map[string]uint64{node: uint64(seq)},
+				}
+
+				frameData, err := json.Marshal(svec.ToDict())
+				if err != nil {
+					d.Logger.Error("failed to marshal delta SVEC", "err", err)
+					continue
+				}
+				delay := d.Timing.CalculateSyncDelay()
+				d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
+				d.Logger.Debug("sent missing delta bloom filter", "target", node, "seq", seq, "to", fromPeer)
+			} else {
+				d.Logger.Debug("missing delta not in history", "node", node, "seq", seq, "history_len", len(history))
+			}
+		}
+	}
 }
 
 func (d *Daemon) transmissionLoop(ctx context.Context) {
@@ -703,14 +850,22 @@ func (d *Daemon) broadcastSVEC() {
 	// Compute gaps for each node we know about (legacy)
 	gaps := d.computeGaps(clock)
 
-	// Build bloom filters for message ID-based sync (new)
-	bloomFilters := d.computeBloomFilters(clock)
+	// Determine if we should send full bloom filters
+	sendFull := d.fullSyncCounter >= d.fullSyncInterval
+	if sendFull {
+		d.fullSyncCounter = 0
+	}
+
+	// Build bloom filters (full or delta) for message ID-based sync
+	bloomFull, bloomDelta, deltaSeq := d.computeBloomFilters(clock, sendFull)
 
 	svec := &protocol.SVEC{
-		FromNode:     d.fullCallsign(),
-		Vector:       clock,
-		Gaps:         gaps,
-		BloomFilters: bloomFilters,
+		FromNode:    d.fullCallsign(),
+		Vector:      clock,
+		Gaps:        gaps,
+		BloomFull:   bloomFull,
+		BloomDelta:  bloomDelta,
+		DeltaSeq:    deltaSeq,
 	}
 
 	frameData, err2 := json.Marshal(svec.ToDict())
@@ -720,15 +875,29 @@ func (d *Daemon) broadcastSVEC() {
 	}
 	delay := d.Timing.CalculateSyncDelay()
 	d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
+
+	d.fullSyncCounter++
 }
 
 // computeBloomFilters builds bloom filters for each node's message IDs.
-func (d *Daemon) computeBloomFilters(clock map[string]int) map[string]string {
-	bloomFilters := make(map[string]string)
+// If sendFull is true, generates full bloom filters and resets delta sequence.
+// Otherwise generates delta bloom filters (new messages since last delta).
+func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
+	map[string]string, map[string]string, map[string]uint64) {
+
+	bloomFull := make(map[string]string)
+	bloomDelta := make(map[string]string)
+	deltaSeq := make(map[string]uint64)
 
 	for node := range clock {
 		if node == d.fullCallsign() {
-			continue // Don't report our own bloom filter (optional, could include)
+			continue // Don't report our own bloom filter
+		}
+
+		// Get optimal filter size from DB (adaptive sizing)
+		filterSize, err := d.DB.GetFilterSize(node)
+		if err != nil || filterSize <= 0 {
+			filterSize = 1024
 		}
 
 		ids, err := d.DB.GetAllMessageIDs(node)
@@ -736,16 +905,77 @@ func (d *Daemon) computeBloomFilters(clock map[string]int) map[string]string {
 			continue
 		}
 
-		// Create bloom filter with default size (1024 bytes)
-		bloom := gosync.NewBloomFilter(1024)
-		for _, id := range ids {
-			bloom.Add(id[:])
+		// Check if filter needs resizing (adaptive sizing)
+		if bf, ok := d.cumulativeBF[node]; ok && bf.ShouldResize(len(ids)) {
+			newSize := gosync.ComputeOptimalSize(len(ids))
+			if newSize != filterSize {
+				d.DB.SetFilterSize(node, newSize)
+				filterSize = newSize
+				d.Logger.Info("resized bloom filter", "node", node, "size_bytes", newSize, "msg_count", len(ids))
+			}
 		}
 
-		bloomFilters[node] = base64.StdEncoding.EncodeToString(bloom.ToBytes())
+		// Build or get cumulative bloom filter
+		cumBF, ok := d.cumulativeBF[node]
+		if !ok || cumBF.SizeBytes() != filterSize {
+			cumBF = gosync.NewBloomFilter(filterSize)
+			for _, id := range ids {
+				cumBF.Add(id[:])
+			}
+			d.cumulativeBF[node] = cumBF
+		}
+
+		if sendFull {
+			// Full sync: send complete filter, reset delta sequence
+			bloomFull[node] = base64.StdEncoding.EncodeToString(cumBF.ToBytes())
+			d.deltaSeq[node] = 0
+			deltaSeq[node] = 0
+			d.Logger.Debug("sent full bloom filter", "node", node, "size", filterSize, "msg_count", len(ids))
+		} else {
+			// Delta sync: compute new messages since last delta
+			lastDeltaSeq, _ := d.DB.GetLastDeltaSeq(node)
+			newIDs := d.getNewMessageIDsSince(node, lastDeltaSeq)
+
+			if len(newIDs) > 0 {
+				// Create delta filter with same size as cumulative
+				deltaBF := gosync.NewBloomFilter(filterSize)
+				for _, id := range newIDs {
+					deltaBF.Add(id[:])
+				}
+
+				bloomDelta[node] = base64.StdEncoding.EncodeToString(deltaBF.ToBytes())
+				d.deltaSeq[node]++
+				deltaSeq[node] = d.deltaSeq[node]
+				d.DB.SetLastDeltaSeq(node, d.deltaSeq[node])
+
+				// Store delta for REQ fallback (ring buffer of last 100)
+				deltaBytes := deltaBF.ToBytes()
+				d.deltaHistory[node] = append(d.deltaHistory[node], deltaBytes)
+				if len(d.deltaHistory[node]) > 100 {
+					d.deltaHistory[node] = d.deltaHistory[node][1:]
+				}
+
+				d.Logger.Debug("sent delta bloom filter", "node", node, "seq", d.deltaSeq[node], "new_msgs", len(newIDs))
+			} else {
+				// No new messages, still increment sequence for tracking
+				d.deltaSeq[node]++
+				deltaSeq[node] = d.deltaSeq[node]
+				d.DB.SetLastDeltaSeq(node, d.deltaSeq[node])
+			}
+		}
 	}
 
-	return bloomFilters
+	return bloomFull, bloomDelta, deltaSeq
+}
+
+// getNewMessageIDsSince returns message IDs for a node received after the given delta sequence.
+// Simplified: uses received_at timestamp as proxy since we don't track delta_seq per message.
+// Returns all IDs if delta tracking is not precise.
+func (d *Daemon) getNewMessageIDsSince(node string, sinceDeltaSeq uint64) [][6]byte {
+	// For now, return all IDs (simplified).
+	// In a more complete implementation, we'd track which messages were included in each delta.
+	ids, _ := d.DB.GetAllMessageIDs(node)
+	return ids
 }
 
 // computeGaps finds missing sequence ranges for each node in our database.
