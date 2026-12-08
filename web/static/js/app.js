@@ -582,7 +582,7 @@ function handleWebSocketMessage(data) {
             }
 
             if (m.channel === app.state.currentChannel) {
-                appendMessage(m);  // Incremental render (chronological — newest at bottom)
+                prependMessage(m);  // Incremental render (reverse chronological — newest at top)
                 updateStats();
                 clearUnread(m.channel);
             } else {
@@ -677,7 +677,7 @@ async function loadMessages(before = '', append = false) {
             // Add newly loaded messages to state (dedup via Set)
             const newCount = messages.filter(m => !app.state.messageIds.has(m.id)).length;
             messages.forEach(m => app.state.messageIds.add(m.id));
-            prependOlderMessages(messages);
+            appendOlderMessages(messages);
             app.state.hasMore = newCount > 0;
         } else {
             app.state.messages = messages;
@@ -789,18 +789,18 @@ async function updateStats() {
     }
 }
 
-// sortMessagesByTimestamp returns a new array sorted by timestamp (oldest first - chronological).
+// sortMessagesByTimestamp returns a new array sorted by timestamp (newest first - reverse chronological).
 function sortMessagesByTimestamp(messages) {
     return [...messages].sort((a, b) => {
         const ta = parseTimestamp(a.timestamp).getTime();
         const tb = parseTimestamp(b.timestamp).getTime();
-        return ta - tb; // oldest first (chronological)
+        return tb - ta; // newest first (reverse chronological)
     });
 }
 
 // Render messages — full clear-and-redraw for initial load / channel switch.
-// New WebSocket messages are added incrementally via appendMessage();
-// older-page messages are prepended via prependOlderMessages().
+// New WebSocket messages are added incrementally via prependMessage();
+// older-page messages are appended via appendOlderMessages().
 function renderMessages() {
     const timeline = app.elements.timeline;
 
@@ -818,7 +818,7 @@ function renderMessages() {
         return;
     }
 
-    // Sort by timestamp (oldest first - chronological) before rendering
+    // Sort by timestamp (newest first - reverse chronological) before rendering
     const sorted = sortMessagesByTimestamp(app.state.messages);
     sorted.forEach(message => {
         const messageEl = createMessageElement(message);
@@ -826,9 +826,9 @@ function renderMessages() {
     });
 }
 
-// Append new message to timeline (chronological order — newest at bottom).
+// Prepend new message to timeline (reverse chronological order — newest at top).
 // Used for incremental rendering of new WebSocket messages.
-function appendMessage(message) {
+function prependMessage(message) {
     const messageEl = createMessageElement(message);
     messageEl.classList.add('highlight');
 
@@ -840,19 +840,13 @@ function appendMessage(message) {
         noMessages.remove();
     }
 
-    // Append at bottom (chronological — newest at bottom)
-    timeline.appendChild(messageEl);
-
-    // Auto-scroll to bottom if user was already near bottom
-    const shouldScroll = timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 50;
-    if (shouldScroll) {
-        timeline.scrollTop = timeline.scrollHeight;
-    }
+    // Prepend at top (reverse chronological — newest at top)
+    timeline.insertBefore(messageEl, timeline.firstChild);
 }
 
-// Append older messages above current ones (used for load-more / pagination).
-// Messages are prepended in timestamp order so older ones appear above newer ones.
-function prependOlderMessages(messages) {
+// Append older messages below current ones (used for load-more / pagination).
+// Messages are appended in timestamp order so older ones appear below newer ones.
+function appendOlderMessages(messages) {
     if (!messages || messages.length === 0) return;
 
     const timeline = app.elements.timeline;
@@ -863,19 +857,19 @@ function prependOlderMessages(messages) {
         noMessages.remove();
     }
 
-    // Sort descending so newest goes first when prepended at top
-    const sorted = sortMessagesByTimestamp(messages); // oldest first
+    // Sort descending (newest first) so appending maintains order
+    const sorted = sortMessagesByTimestamp(messages); // newest first
 
     const renderedIds = new Set(
         Array.from(timeline.querySelectorAll('.message')).map(el => el.dataset.messageId)
     );
 
-    // Iterate in reverse (newest first) so prepending maintains order
-    for (let i = sorted.length - 1; i >= 0; i--) {
+    // Iterate in order (newest first) so appending maintains order
+    for (let i = 0; i < sorted.length; i++) {
         const message = sorted[i];
         if (!renderedIds.has(message.id)) {
             const messageEl = createMessageElement(message);
-            timeline.insertBefore(messageEl, timeline.firstChild);
+            timeline.appendChild(messageEl);
             renderedIds.add(message.id);
         }
     }
@@ -1128,9 +1122,9 @@ async function sendMessage() {
 
         // Show optimistic message in the UI
         try {
-            app.state.messages.push(tempMessage);
+            app.state.messages.unshift(tempMessage);
             app.state.messageIds.add(tempId);
-            appendMessage(tempMessage);
+            prependMessage(tempMessage);
         } catch (e) {
             console.error('Failed to show optimistic message:', e);
         }
@@ -1176,9 +1170,9 @@ async function sendMessage() {
             } else if (!app.state.messageIds.has(message.id)) {
                 // If not found and not already reconciled via WebSocket, add
                 if (message.channel === app.state.currentChannel) {
-                    app.state.messages.push(message);
+                    app.state.messages.unshift(message);
                     app.state.messageIds.add(message.id);
-                    appendMessage(message);  // Incremental render (chronological)
+                    prependMessage(message);  // Incremental render (reverse chronological)
                 }
             }
 
