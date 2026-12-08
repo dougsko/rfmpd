@@ -18,7 +18,6 @@ type Config struct {
 	Storage  StorageConfig  `yaml:"storage" json:"storage"`
 	API      APIConfig      `yaml:"api" json:"api"`
 	Logging  LoggingConfig  `yaml:"logging" json:"logging"`
-	Direwolf DirewolfConfig `yaml:"direwolf" json:"direwolf"`
 
 	LoadedFrom string `yaml:"-" json:"-"`
 }
@@ -68,11 +67,6 @@ type LoggingConfig struct {
 	BackupCount int    `yaml:"backup_count" json:"backup_count"`
 }
 
-type DirewolfConfig struct {
-	ConfigPath string `yaml:"config_path" json:"config_path"`
-	RestartOnConfigChange bool `yaml:"restart_on_config_change" json:"restart_on_config_change"`
-}
-
 func DefaultConfig() *Config {
 	return &Config{
 		Node: NodeConfig{
@@ -112,10 +106,6 @@ func DefaultConfig() *Config {
 			Level:       "INFO",
 			MaxSize:     10485760,
 			BackupCount: 5,
-		},
-		Direwolf: DirewolfConfig{
-			ConfigPath:            "",
-			RestartOnConfigChange: true,
 		},
 	}
 }

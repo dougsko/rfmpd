@@ -36,16 +36,6 @@ type DaemonInterface interface {
 	SetPayloadEncoding(name string) error
 	GetDB() interface{}
 	IsConnected() bool
-	// Direwolf management
-	DirewolfStatus() map[string]interface{}
-	DirewolfConfig() (string, string, error)
-	DirewolfStart(configPath string) error
-	DirewolfStop() error
-	DirewolfRestart(configPath string) error
-	DirewolfLogChannel() <-chan string
-	DirewolfValidateConfig(configPath string) error
-	DirewolfValidateConfigContent(content string) error
-	DirewolfWriteConfig(configPath string, content string) error
 	// Update management
 	GetLatestRelease() *ReleaseInfo
 	UpdateToLatestRelease() error
@@ -168,13 +158,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/update/check", s.handleUpdateCheck)
 	s.mux.HandleFunc("/update/install", s.handleUpdateInstall)
 	s.mux.HandleFunc("/stream", s.handleStream)
-	// Direwolf management
-	s.mux.HandleFunc("/direwolf/status", s.handleDirewolfStatus)
-	s.mux.HandleFunc("/direwolf/config", s.handleDirewolfConfig)
-	s.mux.HandleFunc("/direwolf/start", s.handleDirewolfStart)
-	s.mux.HandleFunc("/direwolf/stop", s.handleDirewolfStop)
-	s.mux.HandleFunc("/direwolf/restart", s.handleDirewolfRestart)
-	s.mux.HandleFunc("/direwolf/logs", s.handleDirewolfLogs)
 }
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {

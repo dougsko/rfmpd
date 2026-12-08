@@ -1362,30 +1362,26 @@ function formatTime(date) {
     }
 
     const now = new Date();
-    const msgDate = new Date(date); // ensure we don't mutate
+    const msgDate = new Date(date);
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const tomorrowStart = new Date(todayStart);
     tomorrowStart.setDate(tomorrowStart.getDate() + 1);
 
-    // Locale time (e.g., "4:37 PM" or "16:37" depending on user's locale)
     const localeTime = msgDate.toLocaleTimeString(undefined, {
         hour: '2-digit',
         minute: '2-digit'
     });
 
-    // Locale date (e.g., "Dec 6" or "Dec 6, 2025")
     const localeDate = msgDate.toLocaleDateString(undefined, {
         month: 'short',
         day: 'numeric',
         year: msgDate.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
     });
 
-    // Today -> show only time
     if (msgDate >= todayStart && msgDate < tomorrowStart) {
         return localeTime;
     }
 
-    // Older -> show date + time
     return `${localeDate} ${localeTime}`;
 }
 
@@ -1449,7 +1445,6 @@ function renderSettingsForm(cfg) {
     app.elements.settingsBody.innerHTML = `
         <div class="settings-tabs">
             <button class="settings-tab active" data-tab="general">General</button>
-            <button class="settings-tab" data-tab="direwolf">Direwolf</button>
         </div>
         <div class="settings-tab-content active" id="tab-general">
             <div class="settings-form">
@@ -1504,29 +1499,6 @@ function renderSettingsForm(cfg) {
                 </div>
             </div>
         </div>
-        <div class="settings-tab-content" id="tab-direwolf">
-            <div class="direwolf-panel">
-                <div class="direwolf-status-row">
-                    <span class="direwolf-status-label">Status:</span>
-                    <span class="direwolf-status-value" id="dw-status">Loading...</span>
-                    <div class="direwolf-status-actions">
-                        <button class="btn btn-sm" id="dw-start-btn">Start</button>
-                        <button class="btn btn-sm" id="dw-stop-btn">Stop</button>
-                        <button class="btn btn-sm" id="dw-restart-btn">Restart</button>
-                    </div>
-                </div>
-                <div class="direwolf-section">
-                    <h3>Configuration</h3>
-                    <div class="direwolf-config-path" id="dw-config-path"></div>
-                    <textarea id="dw-config-editor" class="direwolf-config-editor" spellcheck="false"></textarea>
-                    <button class="btn btn-sm btn-primary" id="dw-save-config-btn">Save Config</button>
-                </div>
-                <div class="direwolf-section">
-                    <h3>Logs <button class="btn btn-sm" id="dw-logs-toggle">Pause</button></h3>
-                    <div id="dw-logs" class="direwolf-logs"></div>
-                </div>
-            </div>
-        </div>
     `;
 
     // Wire up tab switching
@@ -1537,151 +1509,9 @@ function renderSettingsForm(cfg) {
             tab.classList.add('active');
             const target = document.getElementById('tab-' + tab.dataset.tab);
             if (target) target.classList.add('active');
-            if (tab.dataset.tab === 'direwolf') {
-                loadDirewolfPanel();
-                // Wire up direwolf buttons (one-time)
-                const panel = document.getElementById('tab-direwolf');
-                if (panel && !panel.dataset.wired) {
-                    panel.dataset.wired = 'true';
-                    const startBtn = document.getElementById('dw-start-btn');
-                    const stopBtn = document.getElementById('dw-stop-btn');
-                    const restartBtn = document.getElementById('dw-restart-btn');
-                    const saveBtn = document.getElementById('dw-save-config-btn');
-                    const toggleBtn = document.getElementById('dw-logs-toggle');
-
-                    startBtn.addEventListener('click', dwStart);
-                    stopBtn.addEventListener('click', dwStop);
-                    restartBtn.addEventListener('click', dwRestart);
-                    saveBtn.addEventListener('click', dwSaveConfig);
-                    toggleBtn.addEventListener('click', () => {
-                        app.state.dwLogsPaused = !app.state.dwLogsPaused;
-                        toggleBtn.textContent = app.state.dwLogsPaused ? 'Resume' : 'Pause';
-                    });
-                }
-            }
         });
     });
 }
-
-async function loadDirewolfPanel() {
-    // Load status
-    try {
-        const status = await apiCall('/direwolf/status', { silent: true });
-        const el = document.getElementById('dw-status');
-        if (el) {
-            el.textContent = status.running ? 'Running' : 'Stopped';
-            el.className = 'direwolf-status-value ' + (status.running ? 'running' : 'stopped');
-        }
-    } catch (e) { /* ignore */ }
-
-    // Load config
-    try {
-        const cfgData = await apiCall('/direwolf/config', { silent: true });
-        const pathEl = document.getElementById('dw-config-path');
-        if (pathEl) pathEl.textContent = cfgData.path || '';
-        const editor = document.getElementById('dw-config-editor');
-        if (editor) editor.value = cfgData.content || '';
-    } catch (e) { /* ignore */ }
-
-    // Start log stream if not already connected
-    if (!app.state.dwLogSource) {
-        connectDirewolfLogs();
-    }
-}
-
-function connectDirewolfLogs() {
-    if (app.state.dwLogSource) return;
-    const logsEl = document.getElementById('dw-logs');
-    if (!logsEl) return;
-
-    const source = new EventSource(`${app.config.apiUrl}/direwolf/logs`);
-    app.state.dwLogSource = source;
-    app.state.dwLogsPaused = false;
-    let gotFirstMessage = false;
-
-    source.onopen = () => {
-        if (!gotFirstMessage) {
-            logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--text-tertiary)">Connected to Direwolf log stream</div>';
-        }
-    };
-
-    source.onmessage = (ev) => {
-        if (app.state.dwLogsPaused) return;
-        gotFirstMessage = true;
-        // Remove the "connected" placeholder on first real message
-        const placeholder = logsEl.querySelector('.dw-log-line[style]');
-        if (placeholder) placeholder.remove();
-        const line = document.createElement('div');
-        line.className = 'dw-log-line';
-        line.textContent = ev.data;
-        logsEl.appendChild(line);
-        // Auto-scroll
-        logsEl.scrollTop = logsEl.scrollHeight;
-        // Limit to 500 lines
-        while (logsEl.children.length > 500) {
-            logsEl.removeChild(logsEl.firstChild);
-        }
-    };
-
-    source.onerror = () => {
-        if (!gotFirstMessage) {
-            logsEl.innerHTML = '<div class="dw-log-line" style="color:var(--danger-color)">Unable to connect to log stream. Start Direwolf to see logs.</div>';
-        }
-        // Reset so reconnection attempts show proper feedback
-        gotFirstMessage = false;
-        // EventSource reconnects automatically; keep source reference so we don't re-open
-    };
-}
-
-async function dwStart() {
-    try {
-        const pathEl = document.getElementById('dw-config-path');
-        const configPath = pathEl ? pathEl.textContent.trim() : '';
-        await apiCall('/direwolf/start', { method: 'POST', body: JSON.stringify({ config_path: configPath }) });
-        showToast('Direwolf started');
-        setTimeout(loadDirewolfPanel, 1000);
-    } catch (e) {
-        showToast('Failed to start Direwolf: ' + e.message);
-    }
-}
-
-async function dwStop() {
-    try {
-        await apiCall('/direwolf/stop', { method: 'POST' });
-        showToast('Direwolf stopped');
-        setTimeout(loadDirewolfPanel, 500);
-    } catch (e) {
-        showToast('Failed to stop Direwolf: ' + e.message);
-    }
-}
-
-async function dwRestart() {
-    try {
-        const pathEl = document.getElementById('dw-config-path');
-        const configPath = pathEl ? pathEl.textContent.trim() : '';
-        await apiCall('/direwolf/restart', { method: 'POST', body: JSON.stringify({ config_path: configPath }) });
-        showToast('Direwolf restarted');
-        setTimeout(loadDirewolfPanel, 1500);
-    } catch (e) {
-        showToast('Failed to restart Direwolf: ' + e.message);
-    }
-}
-
-async function dwSaveConfig() {
-    const editor = document.getElementById('dw-config-editor');
-    if (!editor) return;
-    try {
-        await apiCall('/direwolf/config', {
-            method: 'PUT',
-            body: JSON.stringify({ content: editor.value })
-        });
-        showToast('Direwolf config saved');
-        setTimeout(loadDirewolfPanel, 500);
-    } catch (e) {
-        showToast('Failed to save config: ' + e.message);
-    }
-}
-
 async function saveSettings() {
     const cfg = {
         node: {
