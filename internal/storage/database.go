@@ -133,10 +133,16 @@ func (d *Database) createTables() error {
 	return nil
 }
 
-// safeAlter adds a column if it doesn't already exist (SQLite compatible)
+// safeAlter adds a column if it doesn't already exist (SQLite compatible).
+// Ignores "duplicate column" errors; logs other errors.
 func safeAlter(db *sql.DB, table, column, colType string) {
-	// Just try the ALTER and ignore "duplicate column" error
-	db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+	_, err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+	if err != nil {
+		// Only ignore "duplicate column name" errors; log others
+		if !strings.Contains(err.Error(), "duplicate column") {
+			slog.Warn("safeAlter failed", "table", table, "column", column, "err", err)
+		}
+	}
 }
 
 func (d *Database) migrate() {
@@ -437,14 +443,7 @@ func (d *Database) GetMessagesByIDs(ids [][6]byte) ([]*MessageRow, error) {
 
 // joinPlaceholders joins placeholder strings with commas
 func joinPlaceholders(placeholders []string) string {
-	result := ""
-	for i, p := range placeholders {
-		if i > 0 {
-			result += ","
-		}
-		result += p
-	}
-	return result
+	return strings.Join(placeholders, ",")
 }
 
 // GetMessageIDsSince returns message IDs for a node with delta_seq > sinceDeltaSeq.

@@ -837,20 +837,6 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 	return bloomFull, bloomDelta, deltaSeq
 }
 
-// getNewMessageIDsSince returns message IDs for a node received after the given delta sequence.
-// Simplified: uses received_at timestamp as proxy since we don't track delta_seq per message.
-// Returns all IDs if delta tracking is not precise.
-func (d *Daemon) getNewMessageIDsSince(node string, sinceDeltaSeq uint64) [][6]byte {
-	// For now, return all IDs (simplified).
-	// In a more complete implementation, we'd track which messages were included in each delta.
-	ids, _ := d.DB.GetAllMessageIDs(node)
-	return ids
-}
-
-// computeGaps finds missing sequence ranges for each node in our database.
-// Returns map[node][]GapRange where each GapRange is a missing contiguous range.
-
-
 func (d *Daemon) cleanupLoop(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
