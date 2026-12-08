@@ -46,7 +46,6 @@ type TimingConfig struct {
 
 type SyncConfig struct {
 	SyncInterval int `yaml:"sync_interval" json:"sync_interval"`
-	MinInterval  int `yaml:"sync_interval_min" json:"sync_interval_min"`
 	MaxInterval  int `yaml:"sync_interval_max" json:"sync_interval_max"`
 }
 
@@ -89,8 +88,7 @@ func DefaultConfig() *Config {
 		},
 		Sync: SyncConfig{
 			SyncInterval: 60,
-			MinInterval:  30,
-			MaxInterval:  600, // 10 minutes max
+			MaxInterval:  120, // 2 minutes max
 		},
 		Storage: StorageConfig{
 			DatabasePath: "/var/lib/rfmpd/messages.db",

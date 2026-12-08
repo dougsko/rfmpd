@@ -464,16 +464,15 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 // backoff, so a node transmitting into silence will still slow its heartbeat.
 func (d *Daemon) syncLoop(ctx context.Context) {
 	baseInterval := time.Duration(d.Config.Sync.SyncInterval) * time.Second
-	minInterval := time.Duration(d.Config.Sync.MinInterval) * time.Second
-	if minInterval <= 0 {
-		minInterval = time.Second
-	}
 	maxInterval := time.Duration(d.Config.Sync.MaxInterval) * time.Second
 	if maxInterval <= 0 {
-		maxInterval = 10 * time.Minute
+		maxInterval = 2 * time.Minute
 	}
 	if baseInterval <= 0 {
 		baseInterval = time.Minute
+	}
+	if baseInterval > maxInterval {
+		baseInterval = maxInterval
 	}
 	interval := baseInterval
 	lastSync := time.Now()
@@ -501,12 +500,10 @@ func (d *Daemon) syncLoop(ctx context.Context) {
 				}
 				interval = baseInterval
 			} else {
-				next := interval * 2
+				// Linear backoff: increase by baseInterval each step, capped at maxInterval
+				next := interval + baseInterval
 				if next > maxInterval {
 					next = maxInterval
-				}
-				if next < minInterval {
-					next = minInterval
 				}
 				if next != interval {
 					d.Logger.Info("no recent activity; backing off sync interval",
