@@ -220,8 +220,9 @@ func TestVectorClock_GapDetection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if clock["NODE-A"] != 2 {
-		t.Fatalf("expected NODE-A=2 (gap at 3), got %d", clock["NODE-A"])
+	// Vector clock now uses max sequence (not contiguous) to allow sync progress despite gaps
+	if clock["NODE-A"] != 4 {
+		t.Fatalf("expected NODE-A=4 (max seq), got %d", clock["NODE-A"])
 	}
 }
 

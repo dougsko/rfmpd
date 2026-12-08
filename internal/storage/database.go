@@ -315,37 +315,25 @@ func (d *Database) MarkSeenIfNew(messageID string, fragmentIdx *int) (bool, erro
 }
 
 func (d *Database) GetVectorClock() (map[string]int, error) {
-	rows, err := d.db.Query("SELECT from_node, seq FROM messages WHERE seq IS NOT NULL ORDER BY from_node, seq")
+	rows, err := d.db.Query("SELECT from_node, MAX(seq) as max_seq FROM messages WHERE seq IS NOT NULL GROUP BY from_node")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	// Build contiguous seq for each node (highest seq with no gaps below)
-	seqsByNode := make(map[string][]int)
+	clock := make(map[string]int)
 	for rows.Next() {
 		var node string
-		var seq int
-		if err := rows.Scan(&node, &seq); err != nil {
+		var maxSeq int
+		if err := rows.Scan(&node, &maxSeq); err != nil {
 			return nil, err
 		}
-		seqsByNode[node] = append(seqsByNode[node], seq)
+		if maxSeq > 0 {
+			clock[node] = maxSeq
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-
-	clock := make(map[string]int)
-	for node, seqs := range seqsByNode {
-		contiguous := 0
-		for _, s := range seqs {
-			if s == contiguous+1 {
-				contiguous = s
-			}
-		}
-		if contiguous > 0 {
-			clock[node] = contiguous
-		}
 	}
 	return clock, nil
 }
