@@ -956,6 +956,7 @@ func (d *Daemon) serializeForClient(msg map[string]interface{}) map[string]inter
 //   - 0x0a => field 1 (MSG), length-delimited
 //   - 0x12 => field 2 (FRAG), length-delimited
 //   - 0x1a => field 3 (SVEC), length-delimited
+//   - 0x22 => field 4 (REQ), length-delimited
 //
 // If the first byte is one of those tags we treat the frame as raw; otherwise
 // we assume it carries an encoding header and decode it.
@@ -964,7 +965,7 @@ func (d *Daemon) unwrapPayload(info []byte) []byte {
 		return nil
 	}
 	switch info[0] {
-	case 0x0a, 0x12, 0x1a:
+	case 0x0a, 0x12, 0x1a, 0x22:
 		// Raw protobuf frame — no encoding header.
 		return info
 	}
