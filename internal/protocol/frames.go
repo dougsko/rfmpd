@@ -15,6 +15,7 @@ const (
 	FrameTypeMSG  FrameType = "MSG"
 	FrameTypeFRAG FrameType = "FRAG"
 	FrameTypeSVEC FrameType = "SVEC"
+	FrameTypeREQ  FrameType = "REQ"
 )
 
 // Frame is the interface implemented by all RFMP frame types (MSG, FRAG, SVEC).
@@ -209,6 +210,47 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 	return &SVEC{
 		FromNode: fromNode,
 		Vector:   vector,
+	}, nil
+}
+
+// REQ represents a request for messages from a specific node after a given sequence.
+type REQ struct {
+	FromNode   string
+	TargetNode string
+	AfterSeq   int
+}
+
+func (r *REQ) Type() FrameType { return FrameTypeREQ }
+
+func (r *REQ) ToDict() map[string]string {
+	return map[string]string{
+		"from":   r.FromNode,
+		"target": r.TargetNode,
+		"after":  strconv.Itoa(r.AfterSeq),
+	}
+}
+
+func REQFromDict(d map[string]string) (*REQ, error) {
+	fromNode := d["from"]
+	if fromNode == "" {
+		return nil, fmt.Errorf("from must be non-empty")
+	}
+	targetNode := d["target"]
+	if targetNode == "" {
+		return nil, fmt.Errorf("target must be non-empty")
+	}
+	afterSeq := 0
+	if afterStr, ok := d["after"]; ok && afterStr != "" {
+		seq, err := strconv.Atoi(afterStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid after sequence: %s", afterStr)
+		}
+		afterSeq = seq
+	}
+	return &REQ{
+		FromNode:   fromNode,
+		TargetNode: targetNode,
+		AfterSeq:   afterSeq,
 	}, nil
 }
 

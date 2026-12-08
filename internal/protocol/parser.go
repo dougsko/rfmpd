@@ -17,6 +17,8 @@ func Encode(frame Frame) ([]byte, error) {
 		pbFrame.Payload = &pb.Frame_Frag{Frag: fragToPB(f)}
 	case *SVEC:
 		pbFrame.Payload = &pb.Frame_Svec{Svec: svecToPB(f)}
+	case *REQ:
+		pbFrame.Payload = &pb.Frame_Req{Req: reqToPB(f)}
 	default:
 		return nil, ErrUnknownFrameType
 	}
@@ -40,6 +42,8 @@ func Decode(data []byte) (Frame, error) {
 		return fragFromPB(p.Frag)
 	case *pb.Frame_Svec:
 		return svecFromPB(p.Svec)
+	case *pb.Frame_Req:
+		return reqFromPB(p.Req)
 	case nil:
 		return nil, ErrInvalidFrame
 	}
@@ -161,5 +165,21 @@ func svecFromPB(p *pb.Svec) (*SVEC, error) {
 	return &SVEC{
 		FromNode: p.FromNode,
 		Vector:   vec,
+	}, nil
+}
+
+func reqToPB(r *REQ) *pb.Req {
+	return &pb.Req{
+		FromNode:   r.FromNode,
+		TargetNode: r.TargetNode,
+		AfterSeq:   uint32(r.AfterSeq),
+	}
+}
+
+func reqFromPB(p *pb.Req) (*REQ, error) {
+	return &REQ{
+		FromNode:   p.FromNode,
+		TargetNode: p.TargetNode,
+		AfterSeq:   int(p.AfterSeq),
 	}, nil
 }

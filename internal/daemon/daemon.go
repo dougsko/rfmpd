@@ -144,6 +144,8 @@ func (d *Daemon) handleReceivedFrame(info []byte) {
 		d.handleFRAG(f)
 	case *protocol.SVEC:
 		d.handleSVEC(f)
+	case *protocol.REQ:
+		d.handleREQ(f)
 	}
 }
 
@@ -266,36 +268,103 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 			continue
 		}
 
-		msgs, err := d.DB.GetMessagesAfterSeq(node, remoteSeq)
-		if err != nil || len(msgs) == 0 {
+		ourSeq := ourClock[node]
+
+		// If remote has higher sequence, we're missing messages - request them
+		if remoteSeq > ourSeq {
+			d.requestMessages(svec.FromNode, node, ourSeq)
 			continue
 		}
-		for _, msg := range msgs {
-			msgFrame := d.messageRowToFrame(msg)
-			if msgFrame == nil {
+
+		// If we have higher sequence, push messages they don't have
+		if ourSeq > remoteSeq {
+			msgs, err := d.DB.GetMessagesAfterSeq(node, remoteSeq)
+			if err != nil || len(msgs) == 0 {
 				continue
 			}
-
-			delay := d.Timing.CalculateRebroadcastDelay()
-			frags := d.Fragmenter.FragmentMessage(msgFrame)
-			if len(frags) > 0 {
-				for i, frag := range frags {
-					fragData, err := json.Marshal(frag.ToDict())
-					if err != nil {
-						d.Logger.Error("failed to marshal fragment", "err", err)
-						continue
-					}
-					fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-					d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
-				}
-			} else {
-				frameData, err := json.Marshal(msgFrame.ToDict())
-				if err != nil {
-					d.Logger.Error("failed to marshal message frame", "err", err)
+			for _, msg := range msgs {
+				msgFrame := d.messageRowToFrame(msg)
+				if msgFrame == nil {
 					continue
 				}
-				d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
+
+				delay := d.Timing.CalculateRebroadcastDelay()
+				frags := d.Fragmenter.FragmentMessage(msgFrame)
+				if len(frags) > 0 {
+					for i, frag := range frags {
+						fragData, err := json.Marshal(frag.ToDict())
+						if err != nil {
+							d.Logger.Error("failed to marshal fragment", "err", err)
+							continue
+						}
+						fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
+						d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
+					}
+				} else {
+					frameData, err := json.Marshal(msgFrame.ToDict())
+					if err != nil {
+						d.Logger.Error("failed to marshal message frame", "err", err)
+						continue
+					}
+					d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
+				}
 			}
+		}
+	}
+}
+
+// requestMessages sends a REQ frame to ask a specific node for messages after a sequence.
+func (d *Daemon) requestMessages(fromNode, targetNode string, afterSeq int) {
+	req := &protocol.REQ{
+		FromNode:   d.fullCallsign(),
+		TargetNode: targetNode,
+		AfterSeq:   afterSeq,
+	}
+
+	frameData, err := json.Marshal(req.ToDict())
+	if err != nil {
+		d.Logger.Error("failed to marshal REQ frame", "err", err)
+		return
+	}
+	delay := d.Timing.CalculateSyncDelay()
+	d.NotifyTransmission("REQ", string(frameData), delay.Seconds())
+	d.Logger.Debug("sent REQ for messages", "target", targetNode, "after_seq", afterSeq, "to", fromNode)
+}
+
+func (d *Daemon) handleREQ(req *protocol.REQ) {
+	// Only respond if the request is for messages we have (targetNode is us or we have messages for that node)
+	msgs, err := d.DB.GetMessagesAfterSeq(req.TargetNode, req.AfterSeq)
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+
+	d.Logger.Debug("responding to REQ", "target", req.TargetNode, "after_seq", req.AfterSeq, "count", len(msgs))
+
+	for _, msg := range msgs {
+		msgFrame := d.messageRowToFrame(msg)
+		if msgFrame == nil {
+			continue
+		}
+
+		delay := d.Timing.CalculateRebroadcastDelay()
+		frags := d.Fragmenter.FragmentMessage(msgFrame)
+		if len(frags) > 0 {
+			for i, frag := range frags {
+				fragData, err := json.Marshal(frag.ToDict())
+				if err != nil {
+					d.Logger.Error("failed to marshal fragment", "err", err)
+					continue
+				}
+				fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
+				d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
+			}
+		} else {
+			frameData, err := json.Marshal(msgFrame.ToDict())
+			if err != nil {
+				d.Logger.Error("failed to marshal message frame", "err", err)
+				continue
+			}
+			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
 		}
 	}
 }
@@ -336,6 +405,8 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 			frame, _ = protocol.FRAGFromDict(frameDict)
 		case "SVEC":
 			frame, _ = protocol.SVECFromDict(frameDict)
+		case "REQ":
+			frame, _ = protocol.REQFromDict(frameDict)
 		default:
 			d.DB.MarkTransmitted(id)
 			continue

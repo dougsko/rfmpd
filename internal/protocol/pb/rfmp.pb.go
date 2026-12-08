@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        v3.21.12
-// source: rfmp.proto
+// source: internal/protocol/pb/rfmp.proto
 
 package pb
 
@@ -28,6 +28,7 @@ type Frame struct {
 	//	*Frame_Msg
 	//	*Frame_Frag
 	//	*Frame_Svec
+	//	*Frame_Req
 	Payload       isFrame_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -35,7 +36,7 @@ type Frame struct {
 
 func (x *Frame) Reset() {
 	*x = Frame{}
-	mi := &file_rfmp_proto_msgTypes[0]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -47,7 +48,7 @@ func (x *Frame) String() string {
 func (*Frame) ProtoMessage() {}
 
 func (x *Frame) ProtoReflect() protoreflect.Message {
-	mi := &file_rfmp_proto_msgTypes[0]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -60,7 +61,7 @@ func (x *Frame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Frame.ProtoReflect.Descriptor instead.
 func (*Frame) Descriptor() ([]byte, []int) {
-	return file_rfmp_proto_rawDescGZIP(), []int{0}
+	return file_internal_protocol_pb_rfmp_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Frame) GetPayload() isFrame_Payload {
@@ -97,6 +98,15 @@ func (x *Frame) GetSvec() *Svec {
 	return nil
 }
 
+func (x *Frame) GetReq() *Req {
+	if x != nil {
+		if x, ok := x.Payload.(*Frame_Req); ok {
+			return x.Req
+		}
+	}
+	return nil
+}
+
 type isFrame_Payload interface {
 	isFrame_Payload()
 }
@@ -113,11 +123,17 @@ type Frame_Svec struct {
 	Svec *Svec `protobuf:"bytes,3,opt,name=svec,proto3,oneof"`
 }
 
+type Frame_Req struct {
+	Req *Req `protobuf:"bytes,4,opt,name=req,proto3,oneof"`
+}
+
 func (*Frame_Msg) isFrame_Payload() {}
 
 func (*Frame_Frag) isFrame_Payload() {}
 
 func (*Frame_Svec) isFrame_Payload() {}
+
+func (*Frame_Req) isFrame_Payload() {}
 
 type Msg struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -135,7 +151,7 @@ type Msg struct {
 
 func (x *Msg) Reset() {
 	*x = Msg{}
-	mi := &file_rfmp_proto_msgTypes[1]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -147,7 +163,7 @@ func (x *Msg) String() string {
 func (*Msg) ProtoMessage() {}
 
 func (x *Msg) ProtoReflect() protoreflect.Message {
-	mi := &file_rfmp_proto_msgTypes[1]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -160,7 +176,7 @@ func (x *Msg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Msg.ProtoReflect.Descriptor instead.
 func (*Msg) Descriptor() ([]byte, []int) {
-	return file_rfmp_proto_rawDescGZIP(), []int{1}
+	return file_internal_protocol_pb_rfmp_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Msg) GetId() []byte {
@@ -231,7 +247,7 @@ type Frag struct {
 
 func (x *Frag) Reset() {
 	*x = Frag{}
-	mi := &file_rfmp_proto_msgTypes[2]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -243,7 +259,7 @@ func (x *Frag) String() string {
 func (*Frag) ProtoMessage() {}
 
 func (x *Frag) ProtoReflect() protoreflect.Message {
-	mi := &file_rfmp_proto_msgTypes[2]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -256,7 +272,7 @@ func (x *Frag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Frag.ProtoReflect.Descriptor instead.
 func (*Frag) Descriptor() ([]byte, []int) {
-	return file_rfmp_proto_rawDescGZIP(), []int{2}
+	return file_internal_protocol_pb_rfmp_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Frag) GetMsgId() []byte {
@@ -297,7 +313,7 @@ type Svec struct {
 
 func (x *Svec) Reset() {
 	*x = Svec{}
-	mi := &file_rfmp_proto_msgTypes[3]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -309,7 +325,7 @@ func (x *Svec) String() string {
 func (*Svec) ProtoMessage() {}
 
 func (x *Svec) ProtoReflect() protoreflect.Message {
-	mi := &file_rfmp_proto_msgTypes[3]
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -322,7 +338,7 @@ func (x *Svec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Svec.ProtoReflect.Descriptor instead.
 func (*Svec) Descriptor() ([]byte, []int) {
-	return file_rfmp_proto_rawDescGZIP(), []int{3}
+	return file_internal_protocol_pb_rfmp_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Svec) GetFromNode() string {
@@ -339,18 +355,78 @@ func (x *Svec) GetVector() map[string]uint32 {
 	return nil
 }
 
-var File_rfmp_proto protoreflect.FileDescriptor
+type Req struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FromNode      string                 `protobuf:"bytes,1,opt,name=from_node,json=fromNode,proto3" json:"from_node,omitempty"`
+	TargetNode    string                 `protobuf:"bytes,2,opt,name=target_node,json=targetNode,proto3" json:"target_node,omitempty"`
+	AfterSeq      uint32                 `protobuf:"varint,3,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
 
-const file_rfmp_proto_rawDesc = "" +
+func (x *Req) Reset() {
+	*x = Req{}
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Req) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Req) ProtoMessage() {}
+
+func (x *Req) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_pb_rfmp_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Req.ProtoReflect.Descriptor instead.
+func (*Req) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_pb_rfmp_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Req) GetFromNode() string {
+	if x != nil {
+		return x.FromNode
+	}
+	return ""
+}
+
+func (x *Req) GetTargetNode() string {
+	if x != nil {
+		return x.TargetNode
+	}
+	return ""
+}
+
+func (x *Req) GetAfterSeq() uint32 {
+	if x != nil {
+		return x.AfterSeq
+	}
+	return 0
+}
+
+var File_internal_protocol_pb_rfmp_proto protoreflect.FileDescriptor
+
+const file_internal_protocol_pb_rfmp_proto_rawDesc = "" +
 	"\n" +
-	"\n" +
-	"rfmp.proto\x12\x04rfmp\"u\n" +
+	"\x1finternal/protocol/pb/rfmp.proto\x12\x04rfmp\"\x94\x01\n" +
 	"\x05Frame\x12\x1d\n" +
 	"\x03msg\x18\x01 \x01(\v2\t.rfmp.MsgH\x00R\x03msg\x12 \n" +
 	"\x04frag\x18\x02 \x01(\v2\n" +
 	".rfmp.FragH\x00R\x04frag\x12 \n" +
 	"\x04svec\x18\x03 \x01(\v2\n" +
-	".rfmp.SvecH\x00R\x04svecB\t\n" +
+	".rfmp.SvecH\x00R\x04svec\x12\x1d\n" +
+	"\x03req\x18\x04 \x01(\v2\t.rfmp.ReqH\x00R\x03reqB\t\n" +
 	"\apayload\"\xc3\x01\n" +
 	"\x03Msg\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x1b\n" +
@@ -371,65 +447,73 @@ const file_rfmp_proto_rawDesc = "" +
 	"\x06vector\x18\x02 \x03(\v2\x16.rfmp.Svec.VectorEntryR\x06vector\x1a9\n" +
 	"\vVectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01B/Z-github.com/dougsko/rfmpd/internal/protocol/pbb\x06proto3"
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"`\n" +
+	"\x03Req\x12\x1b\n" +
+	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12\x1f\n" +
+	"\vtarget_node\x18\x02 \x01(\tR\n" +
+	"targetNode\x12\x1b\n" +
+	"\tafter_seq\x18\x03 \x01(\rR\bafterSeqB/Z-github.com/dougsko/rfmpd/internal/protocol/pbb\x06proto3"
 
 var (
-	file_rfmp_proto_rawDescOnce sync.Once
-	file_rfmp_proto_rawDescData []byte
+	file_internal_protocol_pb_rfmp_proto_rawDescOnce sync.Once
+	file_internal_protocol_pb_rfmp_proto_rawDescData []byte
 )
 
-func file_rfmp_proto_rawDescGZIP() []byte {
-	file_rfmp_proto_rawDescOnce.Do(func() {
-		file_rfmp_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_rfmp_proto_rawDesc), len(file_rfmp_proto_rawDesc)))
+func file_internal_protocol_pb_rfmp_proto_rawDescGZIP() []byte {
+	file_internal_protocol_pb_rfmp_proto_rawDescOnce.Do(func() {
+		file_internal_protocol_pb_rfmp_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_internal_protocol_pb_rfmp_proto_rawDesc), len(file_internal_protocol_pb_rfmp_proto_rawDesc)))
 	})
-	return file_rfmp_proto_rawDescData
+	return file_internal_protocol_pb_rfmp_proto_rawDescData
 }
 
-var file_rfmp_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
-var file_rfmp_proto_goTypes = []any{
+var file_internal_protocol_pb_rfmp_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_internal_protocol_pb_rfmp_proto_goTypes = []any{
 	(*Frame)(nil), // 0: rfmp.Frame
 	(*Msg)(nil),   // 1: rfmp.Msg
 	(*Frag)(nil),  // 2: rfmp.Frag
 	(*Svec)(nil),  // 3: rfmp.Svec
-	nil,           // 4: rfmp.Svec.VectorEntry
+	(*Req)(nil),   // 4: rfmp.Req
+	nil,           // 5: rfmp.Svec.VectorEntry
 }
-var file_rfmp_proto_depIdxs = []int32{
+var file_internal_protocol_pb_rfmp_proto_depIdxs = []int32{
 	1, // 0: rfmp.Frame.msg:type_name -> rfmp.Msg
 	2, // 1: rfmp.Frame.frag:type_name -> rfmp.Frag
 	3, // 2: rfmp.Frame.svec:type_name -> rfmp.Svec
-	4, // 3: rfmp.Svec.vector:type_name -> rfmp.Svec.VectorEntry
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	4, // 3: rfmp.Frame.req:type_name -> rfmp.Req
+	5, // 4: rfmp.Svec.vector:type_name -> rfmp.Svec.VectorEntry
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
-func init() { file_rfmp_proto_init() }
-func file_rfmp_proto_init() {
-	if File_rfmp_proto != nil {
+func init() { file_internal_protocol_pb_rfmp_proto_init() }
+func file_internal_protocol_pb_rfmp_proto_init() {
+	if File_internal_protocol_pb_rfmp_proto != nil {
 		return
 	}
-	file_rfmp_proto_msgTypes[0].OneofWrappers = []any{
+	file_internal_protocol_pb_rfmp_proto_msgTypes[0].OneofWrappers = []any{
 		(*Frame_Msg)(nil),
 		(*Frame_Frag)(nil),
 		(*Frame_Svec)(nil),
+		(*Frame_Req)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rfmp_proto_rawDesc), len(file_rfmp_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protocol_pb_rfmp_proto_rawDesc), len(file_internal_protocol_pb_rfmp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_rfmp_proto_goTypes,
-		DependencyIndexes: file_rfmp_proto_depIdxs,
-		MessageInfos:      file_rfmp_proto_msgTypes,
+		GoTypes:           file_internal_protocol_pb_rfmp_proto_goTypes,
+		DependencyIndexes: file_internal_protocol_pb_rfmp_proto_depIdxs,
+		MessageInfos:      file_internal_protocol_pb_rfmp_proto_msgTypes,
 	}.Build()
-	File_rfmp_proto = out.File
-	file_rfmp_proto_goTypes = nil
-	file_rfmp_proto_depIdxs = nil
+	File_internal_protocol_pb_rfmp_proto = out.File
+	file_internal_protocol_pb_rfmp_proto_goTypes = nil
+	file_internal_protocol_pb_rfmp_proto_depIdxs = nil
 }

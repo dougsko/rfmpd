@@ -7,6 +7,7 @@ message Frame {
     Msg msg = 1;
     Frag frag = 2;
     Svec svec = 3;
+    Req req = 4;
   }
 }
 
@@ -31,4 +32,10 @@ message Frag {
 message Svec {
   string from_node = 1;
   map<string, uint32> vector = 2;
+}
+
+message Req {
+  string from_node = 1;
+  string target_node = 2;
+  uint32 after_seq = 3;
 }

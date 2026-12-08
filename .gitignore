@@ -1,2 +1,7 @@
 # Ignore test files that are not in the repo
 internal/daemon/direwolf_test.go
+
+# Ignore built binaries
+rfmpd*
+rfmp-display*
+*.tar.gz
