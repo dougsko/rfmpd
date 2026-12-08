@@ -369,6 +369,9 @@ func (d *Daemon) handleREQ(req *protocol.REQ) {
 			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
 		}
 	}
+
+	// Extend activity window to prevent sync backoff during active REQ response
+	d.lastReceived = time.Now().Add(30 * time.Second)
 }
 
 func (d *Daemon) transmissionLoop(ctx context.Context) {
