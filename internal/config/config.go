@@ -45,8 +45,9 @@ type TimingConfig struct {
 }
 
 type SyncConfig struct {
-	SyncInterval int `yaml:"sync_interval" json:"sync_interval"`
-	MaxInterval  int `yaml:"sync_interval_max" json:"sync_interval_max"`
+	SyncInterval    int `yaml:"sync_interval" json:"sync_interval"`
+	MaxInterval     int `yaml:"sync_interval_max" json:"sync_interval_max"`
+	FullSyncInterval int `yaml:"full_sync_interval" json:"full_sync_interval"`
 }
 
 type StorageConfig struct {

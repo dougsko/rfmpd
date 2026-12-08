@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/api"
@@ -39,13 +41,14 @@ type Daemon struct {
 	apiServer     APIBroadcaster
 	lastReceived  time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
 
-	// Delta sync state
-	deltaSeq       map[string]uint64            // node -> current delta sequence number
-	expectedDelta  map[string]uint64            // node -> next expected delta seq from each peer
-	cumulativeBF   map[string]*gosync.BloomFilter // node -> cumulative bloom filter
-	deltaHistory   map[string][][]byte          // node -> ring buffer of recent delta filters (for REQ fallback)
-	fullSyncCounter int                          // counts SVECs since last full sync
-	fullSyncInterval int                         // send full bloom filter every N SVECs
+	// Delta sync state (protected by deltaMu)
+	deltaMu         sync.RWMutex
+	deltaSeq        map[string]uint64              // node -> current delta sequence number
+	expectedDelta   map[string]uint64              // node -> next expected delta seq from each peer
+	cumulativeBF    map[string]*gosync.BloomFilter // node -> cumulative bloom filter
+	deltaHistory    map[string]map[uint64][][]byte // node -> delta_seq -> filter bytes (for REQ fallback)
+	fullSyncCounter int                            // counts SVECs since last full sync
+	fullSyncInterval int                           // send full bloom filter every N SVECs (configurable)
 }
 
 type APIBroadcaster interface {
@@ -76,6 +79,12 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		return nil, fmt.Errorf("unknown payload encoding %q", cfg.Protocol.PayloadEncoding)
 	}
 
+	// Read full sync interval from config (default 60)
+	fullSyncInterval := cfg.Sync.FullSyncInterval
+	if fullSyncInterval <= 0 {
+		fullSyncInterval = 60
+	}
+
 	d := &Daemon{
 		Config:           cfg,
 		DB:               db,
@@ -89,9 +98,9 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		deltaSeq:         make(map[string]uint64),
 		expectedDelta:    make(map[string]uint64),
 		cumulativeBF:     make(map[string]*gosync.BloomFilter),
-		deltaHistory:     make(map[string][][]byte),
+		deltaHistory:     make(map[string]map[uint64][][]byte),
 		fullSyncCounter:  0,
-		fullSyncInterval: 60, // Full sync every 60 SVECs (~1 hour at 60s interval)
+		fullSyncInterval: fullSyncInterval,
 	}
 
 	direwolf.OnFrame = d.handleReceivedFrame
@@ -291,7 +300,7 @@ func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
 
 	bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
 	if err != nil {
-		d.Logger.Debug("failed to decode full bloom filter", "node", node, "err", err)
+		d.Logger.Warn("failed to decode full bloom filter", "node", node, "err", err)
 		return
 	}
 
@@ -312,17 +321,23 @@ func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
 	}
 
 	// Initialize/reset cumulative filter and expected delta sequence
+	d.deltaMu.Lock()
 	d.cumulativeBF[node] = remoteBloom
 	d.expectedDelta[node] = 1 // Next delta we expect is 1
+	d.deltaMu.Unlock()
 }
 
 // processDeltaBloomFilter handles a delta bloom filter from a remote peer.
 func (d *Daemon) processDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaSeq uint64) {
+	d.deltaMu.Lock()
 	expectedSeq := d.expectedDelta[node]
+	d.deltaMu.Unlock()
 
 	if deltaSeq == 0 {
 		// Peer reset their delta sequence (sent full sync)
+		d.deltaMu.Lock()
 		d.expectedDelta[node] = 1
+		d.deltaMu.Unlock()
 		return
 	}
 
@@ -342,14 +357,17 @@ func (d *Daemon) processDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaS
 
 	// Delta sequence matches expected - merge it
 	d.mergeDeltaBloomFilter(fromPeer, node, deltaB64)
+
+	d.deltaMu.Lock()
 	d.expectedDelta[node] = deltaSeq + 1
+	d.deltaMu.Unlock()
 }
 
 // mergeDeltaBloomFilter merges a delta bloom filter into our cumulative filter.
 func (d *Daemon) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 	deltaBytes, err := base64.StdEncoding.DecodeString(deltaB64)
 	if err != nil {
-		d.Logger.Debug("failed to decode delta bloom filter", "node", node, "err", err)
+		d.Logger.Warn("failed to decode delta bloom filter", "node", node, "err", err)
 		return
 	}
 
@@ -357,11 +375,20 @@ func (d *Daemon) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 	deltaBF.FromBytes(deltaBytes)
 
 	// Merge into cumulative filter
+	d.deltaMu.Lock()
 	cumBF, ok := d.cumulativeBF[node]
 	if !ok {
 		cumBF = gosync.NewBloomFilter(len(deltaBytes))
 		d.cumulativeBF[node] = cumBF
 	}
+	d.deltaMu.Unlock()
+
+	// Check if filter sizes match before merging
+	if cumBF.SizeBytes() != deltaBF.SizeBytes() {
+		d.Logger.Warn("bloom filter size mismatch, skipping merge", "node", node, "cum_size", cumBF.SizeBytes(), "delta_size", deltaBF.SizeBytes())
+		return
+	}
+
 	cumBF.Merge(deltaBF)
 
 	// Now check if we have messages the remote is missing (based on updated cumulative filter)
@@ -470,20 +497,31 @@ func (d *Daemon) handleREQ(req *protocol.REQ) {
 func (d *Daemon) handleMissingDeltasREQ(fromPeer string, missingDeltas []protocol.DeltaGap) {
 	for _, gap := range missingDeltas {
 		node := gap.Node
-		history := d.deltaHistory[node]
+
+		d.deltaMu.RLock()
+		history, ok := d.deltaHistory[node]
+		d.deltaMu.RUnlock()
+
+		if !ok {
+			d.Logger.Debug("no delta history for node", "node", node)
+			continue
+		}
 
 		for seq := gap.StartSeq; seq <= gap.EndSeq; seq++ {
-			// Delta history is 0-indexed, delta seq starts at 1
-			idx := int(seq) - 1
-			if idx >= 0 && idx < len(history) {
-				deltaBytes := history[idx]
+			d.deltaMu.RLock()
+			deltaBytesList, ok := history[seq]
+			d.deltaMu.RUnlock()
+
+			if ok && len(deltaBytesList) > 0 {
+				// Use the first filter for this sequence (typically just one)
+				deltaBytes := deltaBytesList[0]
 				deltaB64 := base64.StdEncoding.EncodeToString(deltaBytes)
 
 				// Send delta bloom filter directly (not via SVEC to avoid recursion)
 				svec := &protocol.SVEC{
 					FromNode:   d.fullCallsign(),
 					BloomDelta: map[string]string{node: deltaB64},
-					DeltaSeq:   map[string]uint64{node: uint64(seq)},
+					DeltaSeq:   map[string]uint64{node: seq},
 				}
 
 				frameData, err := json.Marshal(svec.ToDict())
@@ -495,7 +533,7 @@ func (d *Daemon) handleMissingDeltasREQ(fromPeer string, missingDeltas []protoco
 				d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
 				d.Logger.Debug("sent missing delta bloom filter", "target", node, "seq", seq, "to", fromPeer)
 			} else {
-				d.Logger.Debug("missing delta not in history", "node", node, "seq", seq, "history_len", len(history))
+				d.Logger.Debug("missing delta not in history", "node", node, "seq", seq)
 			}
 		}
 	}
@@ -703,7 +741,10 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 		}
 
 		// Check if filter needs resizing (adaptive sizing)
-		if bf, ok := d.cumulativeBF[node]; ok && bf.ShouldResize(len(ids)) {
+		d.deltaMu.RLock()
+		bf, ok := d.cumulativeBF[node]
+		d.deltaMu.RUnlock()
+		if ok && bf.ShouldResize(len(ids)) {
 			newSize := gosync.ComputeOptimalSize(len(ids))
 			if newSize != filterSize {
 				d.DB.SetFilterSize(node, newSize)
@@ -713,6 +754,7 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 		}
 
 		// Build or get cumulative bloom filter
+		d.deltaMu.Lock()
 		cumBF, ok := d.cumulativeBF[node]
 		if !ok || cumBF.SizeBytes() != filterSize {
 			cumBF = gosync.NewBloomFilter(filterSize)
@@ -721,17 +763,24 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 			}
 			d.cumulativeBF[node] = cumBF
 		}
+		d.deltaMu.Unlock()
 
 		if sendFull {
 			// Full sync: send complete filter, reset delta sequence
 			bloomFull[node] = base64.StdEncoding.EncodeToString(cumBF.ToBytes())
+			d.deltaMu.Lock()
 			d.deltaSeq[node] = 0
 			deltaSeq[node] = 0
+			d.deltaMu.Unlock()
 			d.Logger.Debug("sent full bloom filter", "node", node, "size", filterSize, "msg_count", len(ids))
 		} else {
 			// Delta sync: compute new messages since last delta
 			lastDeltaSeq, _ := d.DB.GetLastDeltaSeq(node)
-			newIDs := d.getNewMessageIDsSince(node, lastDeltaSeq)
+			newIDs, err := d.DB.GetMessageIDsSince(node, lastDeltaSeq)
+			if err != nil {
+				d.Logger.Error("failed to get message IDs since delta", "node", node, "err", err)
+				newIDs = [][6]byte{}
+			}
 
 			if len(newIDs) > 0 {
 				// Create delta filter with same size as cumulative
@@ -741,22 +790,45 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 				}
 
 				bloomDelta[node] = base64.StdEncoding.EncodeToString(deltaBF.ToBytes())
+
+				d.deltaMu.Lock()
 				d.deltaSeq[node]++
 				deltaSeq[node] = d.deltaSeq[node]
-				d.DB.SetLastDeltaSeq(node, d.deltaSeq[node])
+				d.deltaMu.Unlock()
 
-				// Store delta for REQ fallback (ring buffer of last 100)
-				deltaBytes := deltaBF.ToBytes()
-				d.deltaHistory[node] = append(d.deltaHistory[node], deltaBytes)
-				if len(d.deltaHistory[node]) > 100 {
-					d.deltaHistory[node] = d.deltaHistory[node][1:]
+				d.DB.SetLastDeltaSeq(node, d.deltaSeq[node])
+				// Mark these messages with the delta sequence so we don't include them again
+				if err := d.DB.SetMessageDeltaSeq(newIDs, d.deltaSeq[node]); err != nil {
+					d.Logger.Error("failed to set message delta_seq", "node", node, "err", err)
 				}
+
+				// Store delta for REQ fallback (map by delta_seq, max 100 entries)
+				deltaBytes := deltaBF.ToBytes()
+				d.deltaMu.Lock()
+				if d.deltaHistory[node] == nil {
+					d.deltaHistory[node] = make(map[uint64][][]byte)
+				}
+				d.deltaHistory[node][d.deltaSeq[node]] = [][]byte{deltaBytes}
+				// Keep only last 100 delta sequences
+				if len(d.deltaHistory[node]) > 100 {
+					// Find and delete oldest entry
+					var oldestSeq uint64 = math.MaxUint64
+					for seq := range d.deltaHistory[node] {
+						if seq < oldestSeq {
+							oldestSeq = seq
+						}
+					}
+					delete(d.deltaHistory[node], oldestSeq)
+				}
+				d.deltaMu.Unlock()
 
 				d.Logger.Debug("sent delta bloom filter", "node", node, "seq", d.deltaSeq[node], "new_msgs", len(newIDs))
 			} else {
 				// No new messages, still increment sequence for tracking
+				d.deltaMu.Lock()
 				d.deltaSeq[node]++
 				deltaSeq[node] = d.deltaSeq[node]
+				d.deltaMu.Unlock()
 				d.DB.SetLastDeltaSeq(node, d.deltaSeq[node])
 			}
 		}

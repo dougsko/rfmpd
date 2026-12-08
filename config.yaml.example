@@ -18,9 +18,10 @@ timing:
   jitter: 0.4                # Random jitter range in seconds
 
 sync:
-  sync_interval: 60         # Base seconds between SVEC heartbeat broadcasts
-  sync_interval_max: 120    # Maximum backoff interval (cap) in seconds (2 min)
-                            # Uses linear backoff: base, 2*base, 3*base... up to max
+  sync_interval: 60          # Base seconds between SVEC heartbeat broadcasts
+  sync_interval_max: 120     # Maximum backoff interval (cap) in seconds (2 min)
+                             # Uses linear backoff: base, 2*base, 3*base... up to max
+  full_sync_interval: 60     # Send full bloom filter every N SVECs (60 = ~1 hour at 60s)
 
 storage:
   database_path: "/var/lib/rfmpd/messages.db"  # SQLite database location

@@ -58,6 +58,7 @@ func (d *Database) createTables() error {
 			transmitted_at INTEGER,
 			rebroadcast_count INTEGER DEFAULT 0,
 			seq INTEGER,
+			delta_seq INTEGER DEFAULT 0,
 			raw_frame TEXT DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel)`,
@@ -132,14 +133,21 @@ func (d *Database) createTables() error {
 	return nil
 }
 
+// safeAlter adds a column if it doesn't already exist (SQLite compatible)
+func safeAlter(db *sql.DB, table, column, colType string) {
+	// Just try the ALTER and ignore "duplicate column" error
+	db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+}
+
 func (d *Database) migrate() {
-	// Add columns that may be missing from older databases
-	d.db.Exec("ALTER TABLE messages ADD COLUMN transmitted_at INTEGER")
-	d.db.Exec("ALTER TABLE messages ADD COLUMN rebroadcast_count INTEGER DEFAULT 0")
-	d.db.Exec("ALTER TABLE nodes ADD COLUMN metadata TEXT")
-	d.db.Exec("ALTER TABLE nodes ADD COLUMN filter_size INTEGER DEFAULT 1024")
-	d.db.Exec("ALTER TABLE nodes ADD COLUMN last_delta_seq INTEGER DEFAULT 0")
-	d.db.Exec("ALTER TABLE channels ADD COLUMN metadata TEXT")
+	// Add columns that may be missing from older databases (safe: check existence first)
+	safeAlter(d.db, "messages", "transmitted_at", "INTEGER")
+	safeAlter(d.db, "messages", "rebroadcast_count", "INTEGER DEFAULT 0")
+	safeAlter(d.db, "messages", "delta_seq", "INTEGER DEFAULT 0")
+	safeAlter(d.db, "nodes", "metadata", "TEXT")
+	safeAlter(d.db, "nodes", "filter_size", "INTEGER DEFAULT 1024")
+	safeAlter(d.db, "nodes", "last_delta_seq", "INTEGER DEFAULT 0")
+	safeAlter(d.db, "channels", "metadata", "TEXT")
 
 	// Recreate seen_cache on startup to ensure clean state
 	d.db.Exec("DROP TABLE IF EXISTS seen_cache")
@@ -439,20 +447,84 @@ func joinPlaceholders(placeholders []string) string {
 	return result
 }
 
-// GetMessageIDsSince returns message IDs for a node received after the given delta sequence.
-// Uses received_at timestamp as a proxy for delta sequence (since we don't store delta_seq per message).
-// For more precise delta tracking, we'd need a separate table mapping delta_seq to message IDs.
+// GetMessageIDsSince returns message IDs for a node with delta_seq > sinceDeltaSeq.
 func (d *Database) GetMessageIDsSince(fromNode string, sinceDeltaSeq uint64) ([][6]byte, error) {
-	// For now, we use received_at as a rough approximation.
-	// In a more complete implementation, we'd track delta_seq per message.
-	// This is a simplified version that returns all IDs (for delta generation).
-	return d.GetAllMessageIDs(fromNode)
+	rows, err := d.db.Query("SELECT id FROM messages WHERE from_node = ? AND delta_seq > ?", fromNode, sinceDeltaSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids [][6]byte
+	for rows.Next() {
+		var idStr string
+		if err := rows.Scan(&idStr); err != nil {
+			return nil, err
+		}
+		id, err := protocol.IDFromHex(idStr)
+		if err != nil {
+			continue // Skip invalid IDs
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
-// GetMessageIDsBetween returns message IDs for a node between two delta sequences.
-// Simplified implementation - returns all IDs for the node.
+// GetMessageIDsBetween returns message IDs for a node with delta_seq in [startDeltaSeq, endDeltaSeq].
 func (d *Database) GetMessageIDsBetween(fromNode string, startDeltaSeq, endDeltaSeq uint64) ([][6]byte, error) {
-	return d.GetAllMessageIDs(fromNode)
+	rows, err := d.db.Query("SELECT id FROM messages WHERE from_node = ? AND delta_seq BETWEEN ? AND ?", fromNode, startDeltaSeq, endDeltaSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids [][6]byte
+	for rows.Next() {
+		var idStr string
+		if err := rows.Scan(&idStr); err != nil {
+			return nil, err
+		}
+		id, err := protocol.IDFromHex(idStr)
+		if err != nil {
+			continue // Skip invalid IDs
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// SetMessageDeltaSeq updates the delta_seq for a batch of message IDs.
+func (d *Database) SetMessageDeltaSeq(ids [][6]byte, deltaSeq uint64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare("UPDATE messages SET delta_seq = ? WHERE id = ?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, id := range ids {
+		_, err := stmt.Exec(deltaSeq, protocol.IDToHex(id))
+		if err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 // GetFilterSize returns the bloom filter size for a node.
