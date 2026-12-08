@@ -24,7 +24,7 @@ sync:
   full_sync_interval: 60   # Send full bloom filter every N SVECs (60 = ~1 hour at 60s)
 
 storage:
-  database_path: "/var/lib/rfmpd/messages.db"  # SQLite database location
+  database_path: "./rfmpd/messages.db"  # SQLite database location
 
 api:
   host: "0.0.0.0"          # API bind address
@@ -34,6 +34,6 @@ api:
 
 logging:
   level: "INFO"            # Log level (DEBUG, INFO, WARNING, ERROR)
-  file: "/var/log/rfmpd/rfmpd.log"  # Log file location
+  file: "./rfmpd/rfmpd.log"  # Log file location
   max_size: 10485760       # Max log file size in bytes (10MB)
   backup_count: 5          # Number of backup log files to keep
