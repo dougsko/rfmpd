@@ -338,6 +338,28 @@ func (d *Database) GetVectorClock() (map[string]int, error) {
 	return clock, nil
 }
 
+// GetAllSequences returns all sequence numbers for a given node, sorted.
+func (d *Database) GetAllSequences(fromNode string) ([]int, error) {
+	rows, err := d.db.Query("SELECT seq FROM messages WHERE from_node = ? AND seq IS NOT NULL ORDER BY seq", fromNode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var seqs []int
+	for rows.Next() {
+		var seq int
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		seqs = append(seqs, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return seqs, nil
+}
+
 func (d *Database) GetMessagesAfterSeq(fromNode string, afterSeq int) ([]*MessageRow, error) {
 	rows, err := d.db.Query("SELECT id, from_node, author, timestamp, channel, reply_to, body, received_at, transmitted_at, seq FROM messages WHERE from_node = ? AND seq > ? ORDER BY seq", fromNode, afterSeq)
 	if err != nil {

@@ -312,6 +312,18 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 			}
 		}
 	}
+
+	// Process gaps from remote SVEC - they're telling us what they're missing
+	// If we have those messages, send them
+	for node, gapRanges := range svec.Gaps {
+		if node == d.fullCallsign() {
+			continue // They're reporting gaps in our messages, not actionable
+		}
+		for _, gap := range gapRanges {
+			// Request messages for each gap range from the sender
+			d.requestMessages(svec.FromNode, node, gap.Start-1)
+		}
+	}
 }
 
 // requestMessages sends a REQ frame to ask a specific node for messages after a sequence.
@@ -522,9 +534,13 @@ func (d *Daemon) broadcastSVEC() {
 		return
 	}
 
+	// Compute gaps for each node we know about
+	gaps := d.computeGaps(clock)
+
 	svec := &protocol.SVEC{
 		FromNode: d.fullCallsign(),
 		Vector:   clock,
+		Gaps:     gaps,
 	}
 
 	frameData, err2 := json.Marshal(svec.ToDict())
@@ -534,6 +550,51 @@ func (d *Daemon) broadcastSVEC() {
 	}
 	delay := d.Timing.CalculateSyncDelay()
 	d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
+}
+
+// computeGaps finds missing sequence ranges for each node in our database.
+// Returns map[node][]GapRange where each GapRange is a missing contiguous range.
+func (d *Daemon) computeGaps(clock map[string]int) map[string][]protocol.GapRange {
+	gaps := make(map[string][]protocol.GapRange)
+
+	for node := range clock {
+		if node == d.fullCallsign() {
+			continue // Don't report gaps for ourselves
+		}
+
+		seqs, err := d.DB.GetAllSequences(node)
+		if err != nil || len(seqs) == 0 {
+			continue
+		}
+
+		// Find contiguous ranges of missing sequences
+		var missingRanges []protocol.GapRange
+		expected := 1
+		for _, seq := range seqs {
+			if seq > expected {
+				// Gap found: expected to seq-1
+				missingRanges = append(missingRanges, protocol.GapRange{
+					Start: expected,
+					End:   seq - 1,
+				})
+			}
+			expected = seq + 1
+		}
+		// Check for gap after the last sequence we have
+		maxSeq := clock[node]
+		if expected <= maxSeq {
+			missingRanges = append(missingRanges, protocol.GapRange{
+				Start: expected,
+				End:   maxSeq,
+			})
+		}
+
+		if len(missingRanges) > 0 {
+			gaps[node] = missingRanges
+		}
+	}
+
+	return gaps
 }
 
 func (d *Daemon) cleanupLoop(ctx context.Context) {

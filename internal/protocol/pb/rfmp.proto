@@ -32,6 +32,16 @@ message Frag {
 message Svec {
   string from_node = 1;
   map<string, uint32> vector = 2;
+  map<string, GapRanges> gaps = 3;
+}
+
+message GapRange {
+  uint32 start = 1;
+  uint32 end = 2;
+}
+
+message GapRanges {
+  repeated GapRange ranges = 1;
 }
 
 message Req {

@@ -151,9 +151,23 @@ func svecToPB(s *SVEC) *pb.Svec {
 	for k, v := range s.Vector {
 		vec[k] = uint32(v)
 	}
+
+	var gaps map[string]*pb.GapRanges
+	if len(s.Gaps) > 0 {
+		gaps = make(map[string]*pb.GapRanges, len(s.Gaps))
+		for k, ranges := range s.Gaps {
+			pbRanges := make([]*pb.GapRange, len(ranges))
+			for i, r := range ranges {
+				pbRanges[i] = &pb.GapRange{Start: uint32(r.Start), End: uint32(r.End)}
+			}
+			gaps[k] = &pb.GapRanges{Ranges: pbRanges}
+		}
+	}
+
 	return &pb.Svec{
 		FromNode: s.FromNode,
 		Vector:   vec,
+		Gaps:     gaps,
 	}
 }
 
@@ -162,9 +176,22 @@ func svecFromPB(p *pb.Svec) (*SVEC, error) {
 	for k, v := range p.Vector {
 		vec[k] = int(v)
 	}
+
+	gaps := make(map[string][]GapRange)
+	if p.Gaps != nil {
+		for k, v := range p.Gaps {
+			ranges := make([]GapRange, len(v.Ranges))
+			for i, r := range v.Ranges {
+				ranges[i] = GapRange{Start: int(r.Start), End: int(r.End)}
+			}
+			gaps[k] = ranges
+		}
+	}
+
 	return &SVEC{
 		FromNode: p.FromNode,
 		Vector:   vec,
+		Gaps:     gaps,
 	}, nil
 }
 

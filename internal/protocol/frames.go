@@ -164,9 +164,15 @@ func FRAGFromDict(d map[string]string) (*FRAG, error) {
 }
 
 // SVEC represents a state vector broadcast carrying the sender's view of network sequence numbers.
+type GapRange struct {
+	Start int
+	End   int
+}
+
 type SVEC struct {
 	FromNode string
 	Vector   map[string]int
+	Gaps     map[string][]GapRange
 }
 
 func (s *SVEC) Type() FrameType { return FrameTypeSVEC }
@@ -177,10 +183,28 @@ func (s *SVEC) ToDict() map[string]string {
 	for _, k := range keys {
 		entries = append(entries, fmt.Sprintf("%s:%d", k, s.Vector[k]))
 	}
-	return map[string]string{
+	d := map[string]string{
 		"from": s.FromNode,
 		"vec":  strings.Join(entries, ","),
 	}
+	if len(s.Gaps) > 0 {
+		gapEntries := make([]string, 0)
+		gapKeys := sortedGapKeys(s.Gaps)
+		for _, k := range gapKeys {
+			ranges := s.Gaps[k]
+			rangeStrs := make([]string, len(ranges))
+			for i, r := range ranges {
+				if r.Start == r.End {
+					rangeStrs[i] = strconv.Itoa(r.Start)
+				} else {
+					rangeStrs[i] = fmt.Sprintf("%d-%d", r.Start, r.End)
+				}
+			}
+			gapEntries = append(gapEntries, fmt.Sprintf("%s:%s", k, strings.Join(rangeStrs, ";")))
+		}
+		d["gaps"] = strings.Join(gapEntries, ",")
+	}
+	return d
 }
 
 func SVECFromDict(d map[string]string) (*SVEC, error) {
@@ -207,9 +231,38 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 		}
 	}
 
+	gaps := make(map[string][]GapRange)
+	gapsStr := d["gaps"]
+	if gapsStr != "" {
+		for _, entry := range strings.Split(gapsStr, ",") {
+			if !strings.Contains(entry, ":") {
+				continue
+			}
+			lastColon := strings.LastIndex(entry, ":")
+			callsign := entry[:lastColon]
+			rangesStr := entry[lastColon+1:]
+			var ranges []GapRange
+			for _, rStr := range strings.Split(rangesStr, ";") {
+				if strings.Contains(rStr, "-") {
+					parts := strings.Split(rStr, "-")
+					start, _ := strconv.Atoi(parts[0])
+					end, _ := strconv.Atoi(parts[1])
+					ranges = append(ranges, GapRange{Start: start, End: end})
+				} else {
+					seq, _ := strconv.Atoi(rStr)
+					ranges = append(ranges, GapRange{Start: seq, End: seq})
+				}
+			}
+			if len(ranges) > 0 {
+				gaps[callsign] = ranges
+			}
+		}
+	}
+
 	return &SVEC{
 		FromNode: fromNode,
 		Vector:   vector,
+		Gaps:     gaps,
 	}, nil
 }
 
@@ -255,6 +308,15 @@ func REQFromDict(d map[string]string) (*REQ, error) {
 }
 
 func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func sortedGapKeys(m map[string][]GapRange) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
