@@ -583,6 +583,9 @@ func msgRowToMap(msg *MessageRow) map[string]interface{} {
 		"body":        msg.Body,
 		"received_at": time.Unix(msg.ReceivedAt, 0).Format(time.RFC3339),
 	}
+	if msg.Seq != nil {
+		m["seq"] = *msg.Seq
+	}
 	if msg.TransmittedAt != nil {
 		m["transmitted_at"] = time.Unix(*msg.TransmittedAt, 0).Format(time.RFC3339)
 	} else {
