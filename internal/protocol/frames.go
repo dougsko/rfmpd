@@ -163,12 +163,6 @@ func FRAGFromDict(d map[string]string) (*FRAG, error) {
 	}, nil
 }
 
-// GapRange represents a contiguous range of missing sequence numbers (legacy).
-type GapRange struct {
-	Start int
-	End   int
-}
-
 // DeltaGap represents a range of missing delta sequence numbers for a node.
 type DeltaGap struct {
 	Node     string
@@ -176,12 +170,9 @@ type DeltaGap struct {
 	EndSeq   uint64
 }
 
-// SVEC represents a state vector broadcast carrying the sender's view of network sequence numbers.
-// Uses bloom filters for efficient message ID set representation with delta sync support.
+// SVEC represents a state vector broadcast carrying bloom filters for message ID-based sync.
 type SVEC struct {
 	FromNode    string
-	Vector      map[string]int          // Legacy vector clock (for backward compat)
-	Gaps        map[string][]GapRange   // Legacy gap ranges (for backward compat)
 	BloomFull   map[string]string       // node -> base64 encoded full bloom filter bytes
 	BloomDelta  map[string]string       // node -> base64 encoded delta bloom filter bytes
 	DeltaSeq    map[string]uint64       // node -> delta sequence number
@@ -190,31 +181,8 @@ type SVEC struct {
 func (s *SVEC) Type() FrameType { return FrameTypeSVEC }
 
 func (s *SVEC) ToDict() map[string]string {
-	entries := make([]string, 0, len(s.Vector))
-	keys := sortedKeys(s.Vector)
-	for _, k := range keys {
-		entries = append(entries, fmt.Sprintf("%s:%d", k, s.Vector[k]))
-	}
 	d := map[string]string{
 		"from": s.FromNode,
-		"vec":  strings.Join(entries, ","),
-	}
-	if len(s.Gaps) > 0 {
-		gapEntries := make([]string, 0)
-		gapKeys := sortedGapKeys(s.Gaps)
-		for _, k := range gapKeys {
-			ranges := s.Gaps[k]
-			rangeStrs := make([]string, len(ranges))
-			for i, r := range ranges {
-				if r.Start == r.End {
-					rangeStrs[i] = strconv.Itoa(r.Start)
-				} else {
-					rangeStrs[i] = fmt.Sprintf("%d-%d", r.Start, r.End)
-				}
-			}
-			gapEntries = append(gapEntries, fmt.Sprintf("%s:%s", k, strings.Join(rangeStrs, ";")))
-		}
-		d["gaps"] = strings.Join(gapEntries, ",")
 	}
 	if len(s.BloomFull) > 0 {
 		bloomEntries := make([]string, 0, len(s.BloomFull))
@@ -244,52 +212,6 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 	fromNode := d["from"]
 	if fromNode == "" {
 		return nil, fmt.Errorf("from must be non-empty")
-	}
-
-	vector := make(map[string]int)
-	vecStr := d["vec"]
-	if vecStr != "" {
-		for _, entry := range strings.Split(vecStr, ",") {
-			if !strings.Contains(entry, ":") {
-				continue
-			}
-			lastColon := strings.LastIndex(entry, ":")
-			callsign := entry[:lastColon]
-			seqStr := entry[lastColon+1:]
-			seq, err := strconv.Atoi(seqStr)
-			if err != nil {
-				return nil, fmt.Errorf("invalid seq in vector: %s", entry)
-			}
-			vector[callsign] = seq
-		}
-	}
-
-	gaps := make(map[string][]GapRange)
-	gapsStr := d["gaps"]
-	if gapsStr != "" {
-		for _, entry := range strings.Split(gapsStr, ",") {
-			if !strings.Contains(entry, ":") {
-				continue
-			}
-			lastColon := strings.LastIndex(entry, ":")
-			callsign := entry[:lastColon]
-			rangesStr := entry[lastColon+1:]
-			var ranges []GapRange
-			for _, rStr := range strings.Split(rangesStr, ";") {
-				if strings.Contains(rStr, "-") {
-					parts := strings.Split(rStr, "-")
-					start, _ := strconv.Atoi(parts[0])
-					end, _ := strconv.Atoi(parts[1])
-					ranges = append(ranges, GapRange{Start: start, End: end})
-				} else {
-					seq, _ := strconv.Atoi(rStr)
-					ranges = append(ranges, GapRange{Start: seq, End: seq})
-				}
-			}
-			if len(ranges) > 0 {
-				gaps[callsign] = ranges
-			}
-		}
 	}
 
 	bloomFull := make(map[string]string)
@@ -340,8 +262,6 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 
 	return &SVEC{
 		FromNode:    fromNode,
-		Vector:      vector,
-		Gaps:        gaps,
 		BloomFull:   bloomFull,
 		BloomDelta:  bloomDelta,
 		DeltaSeq:    deltaSeq,
@@ -349,13 +269,12 @@ func SVECFromDict(d map[string]string) (*SVEC, error) {
 }
 
 // REQ represents a request for messages from a specific node.
-// Can request by sequence (legacy), by specific message IDs, or by missing delta sequences.
+// Can request by specific message IDs or by missing delta sequences.
 type REQ struct {
 	FromNode      string
 	TargetNode    string
-	AfterSeq      int            // Legacy: request messages after this sequence
-	MessageIDs    [][6]byte      // New: request specific message IDs
-	MissingDeltas []DeltaGap     // New: request missing delta sequence ranges
+	MessageIDs    [][6]byte      // Request specific message IDs
+	MissingDeltas []DeltaGap     // Request missing delta sequence ranges
 }
 
 func (r *REQ) Type() FrameType { return FrameTypeREQ }
@@ -364,9 +283,6 @@ func (r *REQ) ToDict() map[string]string {
 	d := map[string]string{
 		"from":   r.FromNode,
 		"target": r.TargetNode,
-	}
-	if r.AfterSeq > 0 {
-		d["after"] = strconv.Itoa(r.AfterSeq)
 	}
 	if len(r.MessageIDs) > 0 {
 		idStrs := make([]string, len(r.MessageIDs))
@@ -393,14 +309,6 @@ func REQFromDict(d map[string]string) (*REQ, error) {
 	targetNode := d["target"]
 	if targetNode == "" {
 		return nil, fmt.Errorf("target must be non-empty")
-	}
-	afterSeq := 0
-	if afterStr, ok := d["after"]; ok && afterStr != "" {
-		seq, err := strconv.Atoi(afterStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid after sequence: %s", afterStr)
-		}
-		afterSeq = seq
 	}
 
 	var messageIDs [][6]byte
@@ -440,22 +348,12 @@ func REQFromDict(d map[string]string) (*REQ, error) {
 	return &REQ{
 		FromNode:      fromNode,
 		TargetNode:    targetNode,
-		AfterSeq:      afterSeq,
 		MessageIDs:    messageIDs,
 		MissingDeltas: missingDeltas,
 	}, nil
 }
 
 func sortedKeys(m map[string]int) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func sortedGapKeys(m map[string][]GapRange) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)

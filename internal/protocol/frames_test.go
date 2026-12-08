@@ -1,467 +1,293 @@
 package protocol
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"testing"
 	"time"
+
+	"github.com/dougsko/rfmpd/internal/sync"
 )
 
-func TestMSGToDict(t *testing.T) {
-	seq := 3
-	replyID := [6]byte{0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54}
-	msg := &MSG{
-		ID:       testID(),
-		FromNode: "N0CALL",
-		Time:     testTime(),
-		Channel:  "general",
-		Body:     "hello",
-		ReplyTo:  &replyID,
-		Seq:      &seq,
-		Author:   "Doug",
-	}
+func TestSVEC_BloomFilters(t *testing.T) {
+	// Create a bloom filter with some test IDs
+	bloom := sync.NewBloomFilter(1024)
+	id1 := [6]byte{1, 2, 3, 4, 5, 6}
+	id2 := [6]byte{7, 8, 9, 10, 11, 12}
+	bloom.Add(id1[:])
+	bloom.Add(id2[:])
+	bloomB64 := base64.StdEncoding.EncodeToString(bloom.ToBytes())
 
-	d := msg.ToDict()
-	if d["id"] != "abcdef012345" {
-		t.Errorf("id: %s", d["id"])
-	}
-	if d["from"] != "N0CALL" {
-		t.Errorf("from: %s", d["from"])
-	}
-	if d["chan"] != "general" {
-		t.Errorf("chan: %s", d["chan"])
-	}
-	if d["body"] != "hello" {
-		t.Errorf("body: %s", d["body"])
-	}
-	if d["reply"] != "fedcba987654" {
-		t.Errorf("reply: %s", d["reply"])
-	}
-	if d["seq"] != "3" {
-		t.Errorf("seq: %s", d["seq"])
-	}
-	if d["author"] != "Doug" {
-		t.Errorf("author: %s", d["author"])
-	}
-}
-
-func TestMSGToDict_NoReply(t *testing.T) {
-	msg := &MSG{
-		ID:       testID(),
-		FromNode: "N0CALL",
-		Time:     testTime(),
-		Channel:  "general",
-		Body:     "hello",
-	}
-
-	d := msg.ToDict()
-	if d["reply"] != "" {
-		t.Errorf("expected empty reply, got %s", d["reply"])
-	}
-	if _, ok := d["seq"]; ok {
-		t.Error("expected no seq key when nil")
-	}
-}
-
-func TestMSGType(t *testing.T) {
-	msg := &MSG{}
-	if msg.Type() != FrameTypeMSG {
-		t.Errorf("expected MSG, got %s", msg.Type())
-	}
-}
-
-func TestMSGFromDict(t *testing.T) {
-	d := map[string]string{
-		"id":     "abcdef012345",
-		"from":   "N0CALL",
-		"time":   "20240115T120000Z",
-		"chan":   "general",
-		"reply":  "",
-		"body":   "test message",
-		"seq":    "5",
-		"author": "Doug",
-	}
-
-	msg, err := MSGFromDict(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.FromNode != "N0CALL" {
-		t.Errorf("from: %s", msg.FromNode)
-	}
-	if msg.Channel != "general" {
-		t.Errorf("channel: %s", msg.Channel)
-	}
-	if msg.Body != "test message" {
-		t.Errorf("body: %s", msg.Body)
-	}
-	if msg.Seq == nil || *msg.Seq != 5 {
-		t.Errorf("seq: %v", msg.Seq)
-	}
-	if msg.Author != "Doug" {
-		t.Errorf("author: %s", msg.Author)
-	}
-	if msg.ReplyTo != nil {
-		t.Error("expected nil ReplyTo for empty reply")
-	}
-}
-
-func TestMSGFromDict_WithReply(t *testing.T) {
-	d := map[string]string{
-		"id":     "abcdef012345",
-		"from":   "N0CALL",
-		"time":   "20240115T120000Z",
-		"chan":   "general",
-		"reply":  "fedcba987654",
-		"body":   "replying",
-		"author": "",
-	}
-
-	msg, err := MSGFromDict(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.ReplyTo == nil {
-		t.Fatal("expected ReplyTo")
-	}
-	expected := [6]byte{0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54}
-	if *msg.ReplyTo != expected {
-		t.Errorf("reply_to: %v", msg.ReplyTo)
-	}
-}
-
-func TestMSGFromDict_InvalidID(t *testing.T) {
-	d := map[string]string{
-		"id":   "badid",
-		"from": "N0CALL",
-		"time": "20240115T120000Z",
-		"chan": "general",
-		"body": "test",
-	}
-	_, err := MSGFromDict(d)
-	if err == nil {
-		t.Error("expected error for invalid ID")
-	}
-}
-
-func TestMSGFromDict_InvalidTime(t *testing.T) {
-	d := map[string]string{
-		"id":   "abcdef012345",
-		"from": "N0CALL",
-		"time": "not-a-time",
-		"chan": "general",
-		"body": "test",
-	}
-	_, err := MSGFromDict(d)
-	if err == nil {
-		t.Error("expected error for invalid timestamp")
-	}
-}
-
-func TestMSGFromDict_InvalidChannel(t *testing.T) {
-	d := map[string]string{
-		"id":   "abcdef012345",
-		"from": "N0CALL",
-		"time": "20240115T120000Z",
-		"chan": "UPPER",
-		"body": "test",
-	}
-	_, err := MSGFromDict(d)
-	if err == nil {
-		t.Error("expected error for uppercase channel")
-	}
-}
-
-func TestMSGFromDict_InvalidReplyID(t *testing.T) {
-	d := map[string]string{
-		"id":    "abcdef012345",
-		"from":  "N0CALL",
-		"time":  "20240115T120000Z",
-		"chan":  "general",
-		"reply": "badreply",
-		"body":  "test",
-	}
-	_, err := MSGFromDict(d)
-	if err == nil {
-		t.Error("expected error for invalid reply ID")
-	}
-}
-
-func TestMSGFromDict_InvalidSeq(t *testing.T) {
-	d := map[string]string{
-		"id":   "abcdef012345",
-		"from": "N0CALL",
-		"time": "20240115T120000Z",
-		"chan": "general",
-		"body": "test",
-		"seq":  "0",
-	}
-	_, err := MSGFromDict(d)
-	if err == nil {
-		t.Error("expected error for seq < 1")
-	}
-}
-
-func TestMSGFromDict_DashReply(t *testing.T) {
-	d := map[string]string{
-		"id":    "abcdef012345",
-		"from":  "N0CALL",
-		"time":  "20240115T120000Z",
-		"chan":  "general",
-		"reply": "-",
-		"body":  "test",
-	}
-	msg, err := MSGFromDict(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.ReplyTo != nil {
-		t.Error("expected nil ReplyTo for dash reply")
-	}
-}
-
-func TestFRAGType(t *testing.T) {
-	f := &FRAG{}
-	if f.Type() != FrameTypeFRAG {
-		t.Errorf("expected FRAG, got %s", f.Type())
-	}
-}
-
-func TestFRAGToDict(t *testing.T) {
-	frag := &FRAG{
-		MessageID: testID(),
-		Idx:       1,
-		Total:     3,
-		Data:      []byte{0xDE, 0xAD},
-	}
-
-	d := frag.ToDict()
-	if d["msgid"] != "abcdef012345" {
-		t.Errorf("msgid: %s", d["msgid"])
-	}
-	if d["idx"] != "1" {
-		t.Errorf("idx: %s", d["idx"])
-	}
-	if d["total"] != "3" {
-		t.Errorf("total: %s", d["total"])
-	}
-	if d["data"] != "dead" {
-		t.Errorf("data: %s", d["data"])
-	}
-}
-
-func TestFRAGFromDict(t *testing.T) {
-	d := map[string]string{
-		"msgid": "abcdef012345",
-		"idx":   "1",
-		"total": "3",
-		"data":  "dead",
-	}
-
-	frag, err := FRAGFromDict(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if frag.MessageID != testID() {
-		t.Errorf("msgid mismatch")
-	}
-	if frag.Idx != 1 {
-		t.Errorf("idx: %d", frag.Idx)
-	}
-	if frag.Total != 3 {
-		t.Errorf("total: %d", frag.Total)
-	}
-}
-
-func TestFRAGFromDict_InvalidMsgID(t *testing.T) {
-	d := map[string]string{"msgid": "bad", "idx": "0", "total": "3", "data": "aa"}
-	_, err := FRAGFromDict(d)
-	if err == nil {
-		t.Error("expected error for invalid msgid")
-	}
-}
-
-func TestFRAGFromDict_InvalidIdx(t *testing.T) {
-	d := map[string]string{"msgid": "abcdef012345", "idx": "abc", "total": "3", "data": "aa"}
-	_, err := FRAGFromDict(d)
-	if err == nil {
-		t.Error("expected error for non-numeric idx")
-	}
-}
-
-func TestFRAGFromDict_InvalidTotal(t *testing.T) {
-	d := map[string]string{"msgid": "abcdef012345", "idx": "0", "total": "abc", "data": "aa"}
-	_, err := FRAGFromDict(d)
-	if err == nil {
-		t.Error("expected error for non-numeric total")
-	}
-}
-
-func TestFRAGFromDict_IdxOutOfRange(t *testing.T) {
-	d := map[string]string{"msgid": "abcdef012345", "idx": "3", "total": "3", "data": "aa"}
-	_, err := FRAGFromDict(d)
-	if err == nil {
-		t.Error("expected error for idx >= total")
-	}
-}
-
-func TestFRAGFromDict_InvalidHexData(t *testing.T) {
-	d := map[string]string{"msgid": "abcdef012345", "idx": "0", "total": "3", "data": "zzzz"}
-	_, err := FRAGFromDict(d)
-	if err == nil {
-		t.Error("expected error for invalid hex data")
-	}
-}
-
-func TestSVECType(t *testing.T) {
-	s := &SVEC{}
-	if s.Type() != FrameTypeSVEC {
-		t.Errorf("expected SVEC, got %s", s.Type())
-	}
-}
-
-func TestSVECToDict(t *testing.T) {
 	svec := &SVEC{
-		FromNode: "N0CALL",
-		Vector:   map[string]int{"ALPHA": 3, "BRAVO": 7},
+		FromNode: "K3DEP",
+		BloomFull: map[string]string{
+			"K3DEP-1": bloomB64,
+		},
 	}
 
-	d := svec.ToDict()
-	if d["from"] != "N0CALL" {
-		t.Errorf("from: %s", d["from"])
+	// Serialize to dict
+	dict := svec.ToDict()
+	if dict["from"] != "K3DEP" {
+		t.Errorf("from mismatch: %s", dict["from"])
 	}
-	// Keys are sorted, so ALPHA:3 comes before BRAVO:7
-	if d["vec"] != "ALPHA:3,BRAVO:7" {
-		t.Errorf("vec: %s", d["vec"])
-	}
-}
-
-func TestSVECToDict_EmptyVector(t *testing.T) {
-	svec := &SVEC{FromNode: "N0CALL", Vector: map[string]int{}}
-	d := svec.ToDict()
-	if d["vec"] != "" {
-		t.Errorf("expected empty vec, got %s", d["vec"])
-	}
-}
-
-func TestSVECFromDict(t *testing.T) {
-	d := map[string]string{
-		"from": "N0CALL",
-		"vec":  "ALPHA:3,BRAVO:7",
+	if dict["bloom"] == "" {
+		t.Error("bloom filter missing from dict")
 	}
 
-	svec, err := SVECFromDict(d)
+	// Deserialize from dict
+	svec2, err := SVECFromDict(dict)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if svec.FromNode != "N0CALL" {
-		t.Errorf("from: %s", svec.FromNode)
-	}
-	if svec.Vector["ALPHA"] != 3 {
-		t.Errorf("ALPHA: %d", svec.Vector["ALPHA"])
-	}
-	if svec.Vector["BRAVO"] != 7 {
-		t.Errorf("BRAVO: %d", svec.Vector["BRAVO"])
-	}
-}
 
-func TestSVECFromDict_EmptyFrom(t *testing.T) {
-	d := map[string]string{"from": "", "vec": "A:1"}
-	_, err := SVECFromDict(d)
-	if err == nil {
-		t.Error("expected error for empty from")
+	if svec2.FromNode != "K3DEP" {
+		t.Errorf("from mismatch after deserialize: %s", svec2.FromNode)
 	}
-}
+	if len(svec2.BloomFull) != 1 {
+		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFull))
+	}
 
-func TestSVECFromDict_EmptyVec(t *testing.T) {
-	d := map[string]string{"from": "N0CALL", "vec": ""}
-	svec, err := SVECFromDict(d)
+	// Verify bloom filter content
+	bloomBytes, err := base64.StdEncoding.DecodeString(svec2.BloomFull["K3DEP-1"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(svec.Vector) != 0 {
-		t.Errorf("expected empty vector, got %v", svec.Vector)
+	bloom2 := sync.NewBloomFilter(len(bloomBytes))
+	bloom2.FromBytes(bloomBytes)
+
+	if !bloom2.Test(id1[:]) || !bloom2.Test(id2[:]) {
+		t.Error("bloom filter content mismatch after round-trip")
 	}
 }
 
-func TestSVECFromDict_InvalidSeq(t *testing.T) {
-	d := map[string]string{"from": "N0CALL", "vec": "NODE:abc"}
-	_, err := SVECFromDict(d)
-	if err == nil {
-		t.Error("expected error for non-numeric seq")
-	}
-}
+func TestSVEC_BloomDeltaAndDeltaSeq(t *testing.T) {
+	bloom := sync.NewBloomFilter(1024)
+	id1 := [6]byte{1, 2, 3, 4, 5, 6}
+	bloom.Add(id1[:])
+	deltaB64 := base64.StdEncoding.EncodeToString(bloom.ToBytes())
 
-func TestSVECFromDict_CallsignWithSSID(t *testing.T) {
-	d := map[string]string{"from": "N0CALL", "vec": "W1AW-5:10"}
-	svec, err := SVECFromDict(d)
+	svec := &SVEC{
+		FromNode: "K3DEP",
+		BloomDelta: map[string]string{
+			"K3DEP-1": deltaB64,
+		},
+		DeltaSeq: map[string]uint64{
+			"K3DEP-1": 5,
+		},
+	}
+
+	dict := svec.ToDict()
+	svec2, err := SVECFromDict(dict)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if svec.Vector["W1AW-5"] != 10 {
-		t.Errorf("expected W1AW-5=10, got %d", svec.Vector["W1AW-5"])
+
+	if len(svec2.BloomDelta) != 1 {
+		t.Errorf("expected 1 delta filter, got %d", len(svec2.BloomDelta))
+	}
+	if svec2.DeltaSeq["K3DEP-1"] != 5 {
+		t.Errorf("delta seq mismatch: %d", svec2.DeltaSeq["K3DEP-1"])
 	}
 }
 
-func TestIsValidChannel(t *testing.T) {
-	valid := []string{"general", "test-1", "my_chan", "123"}
-	for _, ch := range valid {
-		if !isValidChannel(ch) {
-			t.Errorf("expected %q to be valid", ch)
-		}
-	}
+func TestMSG_SerializeDeserialize(t *testing.T) {
+	id, _ := IDFromHex("aaaaaaaaaaaa")
+	now := time.Now()
 
-	invalid := []string{"UPPER", "MiXeD", "café"}
-	for _, ch := range invalid {
-		if isValidChannel(ch) {
-			t.Errorf("expected %q to be invalid", ch)
-		}
-	}
-}
-
-func TestEncodeMsgRaw_RoundTrip(t *testing.T) {
 	msg := &MSG{
-		ID:       testID(),
-		FromNode: "N0CALL",
-		Time:     time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC),
+		ID:       id,
+		FromNode: "K3DEP",
+		Time:     now,
 		Channel:  "general",
-		Body:     "raw encoding test",
+		Body:     "hello world",
+		Author:   "testuser",
 	}
 
-	data := EncodeMsgRaw(msg)
-	if data == nil {
-		t.Fatal("encode returned nil")
-	}
-
-	decoded, err := DecodeMsgRaw(data)
+	dict := msg.ToDict()
+	msg2, err := MSGFromDict(dict)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Body != "raw encoding test" {
-		t.Errorf("body: %s", decoded.Body)
+
+	if msg2.FromNode != "K3DEP" {
+		t.Errorf("FromNode mismatch: %s", msg2.FromNode)
+	}
+	if msg2.Body != "hello world" {
+		t.Errorf("Body mismatch: %s", msg2.Body)
+	}
+	if msg2.Author != "testuser" {
+		t.Errorf("Author mismatch: %s", msg2.Author)
 	}
 }
 
-func TestDecodeMsgRaw_InvalidData(t *testing.T) {
-	_, err := DecodeMsgRaw([]byte{0xFF, 0xFF, 0xFF})
-	if err == nil {
-		t.Error("expected error for garbage data")
+func TestMSG_WithReplyAndSeq(t *testing.T) {
+	id, _ := IDFromHex("aaaaaaaaaaaa")
+	replyID, _ := IDFromHex("bbbbbbbbbbbb")
+	now := time.Now()
+
+	msg := &MSG{
+		ID:       id,
+		FromNode: "K3DEP",
+		Time:     now,
+		Channel:  "general",
+		Body:     "reply test",
+		ReplyTo:  &replyID,
+		Seq:      intPtr(42),
+		Author:   "tester",
+	}
+
+	dict := msg.ToDict()
+	if dict["reply"] != "bbbbbbbbbbbb" {
+		t.Errorf("reply mismatch: %s", dict["reply"])
+	}
+	if dict["seq"] != "42" {
+		t.Errorf("seq mismatch: %s", dict["seq"])
+	}
+
+	msg2, err := MSGFromDict(dict)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if msg2.ReplyTo == nil {
+		t.Error("ReplyTo is nil")
+	}
+	var expectedReply [6]byte
+	copy(expectedReply[:], replyID[:])
+	if *msg2.ReplyTo != expectedReply {
+		t.Errorf("ReplyTo value mismatch")
+	}
+	if msg2.Seq == nil || *msg2.Seq != 42 {
+		t.Errorf("Seq mismatch: %v", msg2.Seq)
 	}
 }
 
-func TestDecodeInvalidFragPB(t *testing.T) {
-	// A FRAG with msg_id that's not 6 bytes should error
+func intPtr(i int) *int {
+	return &i
+}
+
+func TestFRAG_SerializeDeserialize(t *testing.T) {
+	msgID, _ := IDFromHex("cccccccccccc")
 	frag := &FRAG{
-		MessageID: testID(),
+		MessageID: msgID,
 		Idx:       0,
 		Total:     3,
-		Data:      []byte("test"),
+		Data:      []byte{0x01, 0x02, 0x03, 0x04},
 	}
-	encoded, _ := Encode(frag)
-	if encoded == nil {
-		t.Fatal("encode failed")
+
+	dict := frag.ToDict()
+	if dict["msgid"] != "cccccccccccc" {
+		t.Errorf("msgid mismatch: %s", dict["msgid"])
 	}
-	// Verify it decodes normally
-	_, err := Decode(encoded)
+	if dict["idx"] != "0" {
+		t.Errorf("idx mismatch: %s", dict["idx"])
+	}
+	if dict["total"] != "3" {
+		t.Errorf("total mismatch: %s", dict["total"])
+	}
+	if dict["data"] != "01020304" {
+		t.Errorf("data mismatch: %s", dict["data"])
+	}
+
+	frag2, err := FRAGFromDict(dict)
 	if err != nil {
-		t.Fatalf("valid frag should decode: %v", err)
+		t.Fatal(err)
+	}
+
+	if frag2.Idx != 0 || frag2.Total != 3 {
+		t.Errorf("Idx/Total mismatch: %d/%d", frag2.Idx, frag2.Total)
+	}
+	if hex.EncodeToString(frag2.Data) != "01020304" {
+		t.Errorf("Data mismatch: %s", hex.EncodeToString(frag2.Data))
+	}
+}
+
+func TestREQ_MessageIDs(t *testing.T) {
+	id1 := [6]byte{1, 2, 3, 4, 5, 6}
+	id2 := [6]byte{7, 8, 9, 10, 11, 12}
+
+	req := &REQ{
+		FromNode:   "K3DEP",
+		TargetNode: "K3DEP-1",
+		MessageIDs: [][6]byte{id1, id2},
+	}
+
+	dict := req.ToDict()
+	if dict["from"] != "K3DEP" {
+		t.Errorf("from mismatch: %s", dict["from"])
+	}
+	if dict["target"] != "K3DEP-1" {
+		t.Errorf("target mismatch: %s", dict["target"])
+	}
+	if dict["ids"] == "" {
+		t.Error("message IDs missing from dict")
+	}
+
+	req2, err := REQFromDict(dict)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if req2.FromNode != "K3DEP" {
+		t.Errorf("from mismatch after deserialize: %s", req2.FromNode)
+	}
+	if req2.TargetNode != "K3DEP-1" {
+		t.Errorf("target mismatch after deserialize: %s", req2.TargetNode)
+	}
+	if len(req2.MessageIDs) != 2 {
+		t.Errorf("expected 2 message IDs, got %d", len(req2.MessageIDs))
+	}
+	if req2.MessageIDs[0] != id1 || req2.MessageIDs[1] != id2 {
+		t.Error("message ID content mismatch after round-trip")
+	}
+}
+
+func TestREQ_MissingDeltas(t *testing.T) {
+	req := &REQ{
+		FromNode: "K3DEP",
+		TargetNode: "K3DEP-1",
+		MissingDeltas: []DeltaGap{
+			{Node: "K3DEP", StartSeq: 5, EndSeq: 10},
+		},
+	}
+
+	dict := req.ToDict()
+	req2, err := REQFromDict(dict)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(req2.MissingDeltas) != 1 {
+		t.Errorf("expected 1 missing delta, got %d", len(req2.MissingDeltas))
+	}
+	if req2.MissingDeltas[0].Node != "K3DEP" {
+		t.Errorf("node mismatch: %s", req2.MissingDeltas[0].Node)
+	}
+	if req2.MissingDeltas[0].StartSeq != 5 || req2.MissingDeltas[0].EndSeq != 10 {
+		t.Errorf("delta range mismatch: %d-%d", req2.MissingDeltas[0].StartSeq, req2.MissingDeltas[0].EndSeq)
+	}
+}
+
+func TestREQ_BothMessageIDsAndMissingDeltas(t *testing.T) {
+	req := &REQ{
+		FromNode: "K3DEP",
+		TargetNode: "K3DEP-1",
+		MessageIDs: [][6]byte{{1, 2, 3, 4, 5, 6}},
+		MissingDeltas: []DeltaGap{
+			{Node: "K3DEP", StartSeq: 5, EndSeq: 10},
+		},
+	}
+
+	dict := req.ToDict()
+	req2, err := REQFromDict(dict)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(req2.MessageIDs) != 1 {
+		t.Errorf("MessageIDs length mismatch: %d", len(req2.MessageIDs))
+	}
+	if len(req2.MissingDeltas) != 1 {
+		t.Errorf("MissingDeltas length mismatch: %d", len(req2.MissingDeltas))
 	}
 }

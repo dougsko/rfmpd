@@ -10,7 +10,6 @@ import (
 func TestSVEC_Protobuf_BloomFull(t *testing.T) {
 	svec := &SVEC{
 		FromNode: "K3DEP",
-		Vector:   map[string]int{"K3DEP": 10},
 		BloomFull: map[string]string{
 			"K3DEP-1": "YQ==", // base64 encoded "a"
 		},
@@ -45,6 +44,43 @@ func TestSVEC_Protobuf_BloomFull(t *testing.T) {
 	}
 }
 
+func TestSVEC_Protobuf_BloomDeltaAndDeltaSeq(t *testing.T) {
+	svec := &SVEC{
+		FromNode: "K3DEP",
+		BloomDelta: map[string]string{
+			"K3DEP-1": "Yg==", // base64 encoded "b"
+		},
+		DeltaSeq: map[string]uint64{
+			"K3DEP-1": 42,
+		},
+	}
+
+	data, err := proto.Marshal(svecToPB(svec))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pbSvec2 := &pb.Svec{}
+	if err := proto.Unmarshal(data, pbSvec2); err != nil {
+		t.Fatal(err)
+	}
+
+	svec2, err := svecFromPB(pbSvec2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if svec2.FromNode != "K3DEP" {
+		t.Errorf("FromNode mismatch: %s", svec2.FromNode)
+	}
+	if len(svec2.BloomDelta) != 1 {
+		t.Errorf("expected 1 delta filter, got %d", len(svec2.BloomDelta))
+	}
+	if svec2.DeltaSeq["K3DEP-1"] != 42 {
+		t.Errorf("delta seq mismatch: %d", svec2.DeltaSeq["K3DEP-1"])
+	}
+}
+
 func TestREQ_Protobuf_MessageIDs(t *testing.T) {
 	id1 := [6]byte{1, 2, 3, 4, 5, 6}
 	id2 := [6]byte{7, 8, 9, 10, 11, 12}
@@ -55,14 +91,11 @@ func TestREQ_Protobuf_MessageIDs(t *testing.T) {
 		MessageIDs: [][6]byte{id1, id2},
 	}
 
-	// Serialize to protobuf
-	pbReq := reqToPB(req)
-	data, err := proto.Marshal(pbReq)
+	data, err := proto.Marshal(reqToPB(req))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Deserialize from protobuf
 	pbReq2 := &pb.Req{}
 	if err := proto.Unmarshal(data, pbReq2); err != nil {
 		t.Fatal(err)
@@ -87,13 +120,53 @@ func TestREQ_Protobuf_MessageIDs(t *testing.T) {
 	}
 }
 
+func TestREQ_Protobuf_MissingDeltas(t *testing.T) {
+	req := &REQ{
+		FromNode: "K3DEP",
+		TargetNode: "K3DEP-1",
+		MissingDeltas: []DeltaGap{
+			{Node: "K3DEP", StartSeq: 5, EndSeq: 10},
+		},
+	}
+
+	data, err := proto.Marshal(reqToPB(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pbReq2 := &pb.Req{}
+	if err := proto.Unmarshal(data, pbReq2); err != nil {
+		t.Fatal(err)
+	}
+
+	req2, err := reqFromPB(pbReq2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(req2.MissingDeltas) != 1 {
+		t.Errorf("expected 1 missing delta, got %d", len(req2.MissingDeltas))
+	}
+	if req2.MissingDeltas[0].Node != "K3DEP" {
+		t.Errorf("node mismatch: %s", req2.MissingDeltas[0].Node)
+	}
+	if req2.MissingDeltas[0].StartSeq != 5 || req2.MissingDeltas[0].EndSeq != 10 {
+		t.Errorf("delta range mismatch: %d-%d", req2.MissingDeltas[0].StartSeq, req2.MissingDeltas[0].EndSeq)
+	}
+}
+
 func TestFullFrame_Protobuf_RoundTrip(t *testing.T) {
 	// Test SVEC
 	svec := &SVEC{
 		FromNode: "K3DEP",
-		Vector:   map[string]int{"K3DEP": 10},
 		BloomFull: map[string]string{
 			"K3DEP-1": "YQ==",
+		},
+		BloomDelta: map[string]string{
+			"K3DEP-1": "Yg==",
+		},
+		DeltaSeq: map[string]uint64{
+			"K3DEP-1": 5,
 		},
 	}
 
@@ -118,6 +191,12 @@ func TestFullFrame_Protobuf_RoundTrip(t *testing.T) {
 	if len(svec2.BloomFull) != 1 {
 		t.Errorf("expected 1 bloom filter, got %d", len(svec2.BloomFull))
 	}
+	if len(svec2.BloomDelta) != 1 {
+		t.Errorf("expected 1 delta filter, got %d", len(svec2.BloomDelta))
+	}
+	if svec2.DeltaSeq["K3DEP-1"] != 5 {
+		t.Errorf("delta seq mismatch: %d", svec2.DeltaSeq["K3DEP-1"])
+	}
 
 	// Test REQ
 	id1 := [6]byte{1, 2, 3, 4, 5, 6}
@@ -125,6 +204,9 @@ func TestFullFrame_Protobuf_RoundTrip(t *testing.T) {
 		FromNode:   "K3DEP",
 		TargetNode: "K3DEP-1",
 		MessageIDs: [][6]byte{id1},
+		MissingDeltas: []DeltaGap{
+			{Node: "K3DEP", StartSeq: 5, EndSeq: 10},
+		},
 	}
 
 	data, err = Encode(req)
@@ -148,7 +230,10 @@ func TestFullFrame_Protobuf_RoundTrip(t *testing.T) {
 	if len(req2.MessageIDs) != 1 {
 		t.Errorf("expected 1 message ID, got %d", len(req2.MessageIDs))
 	}
-	if req2.MessageIDs[0] != id1 {
-		t.Error("message ID content mismatch")
+	if len(req2.MissingDeltas) != 1 {
+		t.Errorf("expected 1 missing delta, got %d", len(req2.MissingDeltas))
+	}
+	if req2.MissingDeltas[0].Node != "K3DEP" {
+		t.Errorf("node mismatch: %s", req2.MissingDeltas[0].Node)
 	}
 }

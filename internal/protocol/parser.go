@@ -148,23 +148,6 @@ func fragFromPB(p *pb.Frag) (*FRAG, error) {
 }
 
 func svecToPB(s *SVEC) *pb.Svec {
-	vec := make(map[string]uint32, len(s.Vector))
-	for k, v := range s.Vector {
-		vec[k] = uint32(v)
-	}
-
-	var gaps map[string]*pb.GapRanges
-	if len(s.Gaps) > 0 {
-		gaps = make(map[string]*pb.GapRanges, len(s.Gaps))
-		for k, ranges := range s.Gaps {
-			pbRanges := make([]*pb.GapRange, len(ranges))
-			for i, r := range ranges {
-				pbRanges[i] = &pb.GapRange{Start: uint32(r.Start), End: uint32(r.End)}
-			}
-			gaps[k] = &pb.GapRanges{Ranges: pbRanges}
-		}
-	}
-
 	bloomFilters := make(map[string][]byte)
 	if len(s.BloomFull) > 0 {
 		bloomFilters = make(map[string][]byte, len(s.BloomFull))
@@ -196,32 +179,14 @@ func svecToPB(s *SVEC) *pb.Svec {
 	}
 
 	return &pb.Svec{
-		FromNode:     s.FromNode,
-		Vector:       vec,
-		Gaps:         gaps,
-		BloomFilters: bloomFilters,
-		BloomDeltas:  bloomDeltas,
-		DeltaSeq:     deltaSeq,
+		FromNode:      s.FromNode,
+		BloomFilters:  bloomFilters,
+		BloomDeltas:   bloomDeltas,
+		DeltaSeq:      deltaSeq,
 	}
 }
 
 func svecFromPB(p *pb.Svec) (*SVEC, error) {
-	vec := make(map[string]int, len(p.Vector))
-	for k, v := range p.Vector {
-		vec[k] = int(v)
-	}
-
-	gaps := make(map[string][]GapRange)
-	if p.Gaps != nil {
-		for k, v := range p.Gaps {
-			ranges := make([]GapRange, len(v.Ranges))
-			for i, r := range v.Ranges {
-				ranges[i] = GapRange{Start: int(r.Start), End: int(r.End)}
-			}
-			gaps[k] = ranges
-		}
-	}
-
 	bloomFull := make(map[string]string)
 	if p.BloomFilters != nil {
 		for node, bloomBytes := range p.BloomFilters {
@@ -245,8 +210,6 @@ func svecFromPB(p *pb.Svec) (*SVEC, error) {
 
 	return &SVEC{
 		FromNode:    p.FromNode,
-		Vector:      vec,
-		Gaps:        gaps,
 		BloomFull:   bloomFull,
 		BloomDelta:  bloomDelta,
 		DeltaSeq:    deltaSeq,
@@ -271,7 +234,6 @@ func reqToPB(r *REQ) *pb.Req {
 	return &pb.Req{
 		FromNode:      r.FromNode,
 		TargetNode:    r.TargetNode,
-		AfterSeq:      uint32(r.AfterSeq),
 		MessageIds:    messageIDs,
 		MissingDeltas: missingDeltas,
 	}
@@ -299,7 +261,6 @@ func reqFromPB(p *pb.Req) (*REQ, error) {
 	return &REQ{
 		FromNode:      p.FromNode,
 		TargetNode:    p.TargetNode,
-		AfterSeq:      int(p.AfterSeq),
 		MessageIDs:    messageIDs,
 		MissingDeltas: missingDeltas,
 	}, nil

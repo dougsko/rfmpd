@@ -1,9 +1,12 @@
 package protocol
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dougsko/rfmpd/internal/sync"
 )
 
 func testID() [6]byte {
@@ -142,13 +145,21 @@ func TestEncodeFRAGRoundTrip(t *testing.T) {
 }
 
 func TestEncodeSVECRoundTrip(t *testing.T) {
+	// Test with bloom filters (new sync protocol)
+	bloom := sync.NewBloomFilter(1024)
+	id1 := [6]byte{1, 2, 3, 4, 5, 6}
+	id2 := [6]byte{7, 8, 9, 10, 11, 12}
+	bloom.Add(id1[:])
+	bloom.Add(id2[:])
+	bloomB64 := base64.StdEncoding.EncodeToString(bloom.ToBytes())
+
 	svec := &SVEC{
 		FromNode: "N0CALL",
-		Vector: map[string]int{
-			"KD2ABC":   3,
-			"N0CALL":   12,
-			"W1AW":     7,
-			"N0CALL-1": 5,
+		BloomFull: map[string]string{
+			"KD2ABC":   bloomB64,
+			"N0CALL":   bloomB64,
+			"W1AW":     bloomB64,
+			"N0CALL-1": bloomB64,
 		},
 	}
 	encoded, err := Encode(svec)
@@ -163,17 +174,20 @@ func TestEncodeSVECRoundTrip(t *testing.T) {
 	if decoded.FromNode != "N0CALL" {
 		t.Errorf("from: %s", decoded.FromNode)
 	}
-	if decoded.Vector["KD2ABC"] != 3 {
-		t.Errorf("KD2ABC: got %d", decoded.Vector["KD2ABC"])
+	if len(decoded.BloomFull) != 4 {
+		t.Errorf("expected 4 bloom filters, got %d", len(decoded.BloomFull))
 	}
-	if decoded.Vector["N0CALL"] != 12 {
-		t.Errorf("N0CALL: got %d", decoded.Vector["N0CALL"])
-	}
-	if decoded.Vector["W1AW"] != 7 {
-		t.Errorf("W1AW: got %d", decoded.Vector["W1AW"])
-	}
-	if decoded.Vector["N0CALL-1"] != 5 {
-		t.Errorf("N0CALL-1: got %d", decoded.Vector["N0CALL-1"])
+	// Verify bloom filter content round-trip
+	for node, bloomB64 := range decoded.BloomFull {
+		bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bloom2 := sync.NewBloomFilter(len(bloomBytes))
+		bloom2.FromBytes(bloomBytes)
+		if !bloom2.Test(id1[:]) || !bloom2.Test(id2[:]) {
+			t.Errorf("bloom filter content mismatch for node %s", node)
+		}
 	}
 }
 
@@ -237,12 +251,28 @@ func TestEncodeCompactnessBenchmark(t *testing.T) {
 		t.Errorf("140-char MSG too large: %d bytes", size)
 	}
 
+	// Test bloom filter SVEC compactness (small filter for typical use)
+	// Bloom filters are larger than vector clocks but provide set reconciliation
+	bloom := sync.NewBloomFilter(512)
+	for i := 0; i < 20; i++ {
+		id := [6]byte{byte(i), 0, 0, 0, 0, 0}
+		bloom.Add(id[:])
+	}
+	bloomB64 := base64.StdEncoding.EncodeToString(bloom.ToBytes())
+
 	svec := &SVEC{
 		FromNode: "N0CALL",
-		Vector:   map[string]int{"KD2ABC": 3, "N0CALL": 12, "W1AW": 7, "AB1CDE": 22, "N0XYZ": 9},
+		BloomFull: map[string]string{
+			"KD2ABC":   bloomB64,
+			"N0CALL":   bloomB64,
+			"W1AW":     bloomB64,
+			"AB1CDE":   bloomB64,
+			"N0XYZ":    bloomB64,
+		},
 	}
 	enc3, _ := Encode(svec)
-	if size := len(enc3); size > 75 {
-		t.Errorf("5-node SVEC too large: %d bytes", size)
+	// Bloom filter SVECs are larger; 3000 bytes is reasonable for 5 nodes with 512-bit filters
+	if size := len(enc3); size > 3000 {
+		t.Errorf("5-node bloom SVEC too large: %d bytes", size)
 	}
 }

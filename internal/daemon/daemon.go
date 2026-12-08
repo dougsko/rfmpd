@@ -262,95 +262,7 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 	d.DB.MarkSeen(svec.FromNode, nil, false)
 	d.DB.UpdateNodeSync(svec.FromNode)
 
-	// Use bloom filters for message ID-based sync (new approach)
-	if len(svec.BloomFull) > 0 {
-		d.handleSVECBloom(svec)
-		return
-	}
-
-	// Legacy sequence-based sync (for backward compatibility)
-	ourClock, err := d.DB.GetVectorClock()
-	if err != nil {
-		return
-	}
-
-	// Build a merged set of all nodes to check
-	nodesToCheck := make(map[string]int)
-	for node, remoteSeq := range svec.Vector {
-		nodesToCheck[node] = remoteSeq
-	}
-	// Add nodes we know about but the remote doesn't (implicit seq 0)
-	for node := range ourClock {
-		if _, ok := nodesToCheck[node]; !ok {
-			nodesToCheck[node] = 0
-		}
-	}
-
-	for node, remoteSeq := range nodesToCheck {
-		if node == svec.FromNode {
-			continue
-		}
-
-		ourSeq := ourClock[node]
-
-		// If remote has higher sequence, we're missing messages - request them
-		if remoteSeq > ourSeq {
-			d.requestMessages(svec.FromNode, node, ourSeq)
-			continue
-		}
-
-		// If we have higher sequence, push messages they don't have
-		if ourSeq > remoteSeq {
-			msgs, err := d.DB.GetMessagesAfterSeq(node, remoteSeq)
-			if err != nil || len(msgs) == 0 {
-				continue
-			}
-			for _, msg := range msgs {
-				msgFrame := d.messageRowToFrame(msg)
-				if msgFrame == nil {
-					continue
-				}
-
-				delay := d.Timing.CalculateRebroadcastDelay()
-				frags := d.Fragmenter.FragmentMessage(msgFrame)
-				if len(frags) > 0 {
-					for i, frag := range frags {
-						fragData, err := json.Marshal(frag.ToDict())
-						if err != nil {
-							d.Logger.Error("failed to marshal fragment", "err", err)
-							continue
-						}
-						fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-						d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
-					}
-				} else {
-					frameData, err := json.Marshal(msgFrame.ToDict())
-					if err != nil {
-						d.Logger.Error("failed to marshal message frame", "err", err)
-						continue
-					}
-					d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
-				}
-			}
-		}
-	}
-
-	// Process gaps from remote SVEC - they're telling us what they're missing
-	// If we have those messages, push them to the remote
-	for node, gapRanges := range svec.Gaps {
-		if node == d.fullCallsign() {
-			continue // They're reporting gaps in our messages, not actionable
-		}
-		for _, gap := range gapRanges {
-			// We have messages for this node in the gap range - push them to the remote
-			d.pushMessagesForGap(svec.FromNode, node, gap.Start, gap.End)
-		}
-	}
-}
-
-// handleSVECBloom handles SVEC using bloom filters for message ID-based sync with delta support.
-func (d *Daemon) handleSVECBloom(svec *protocol.SVEC) {
-	// Process full bloom filters (legacy and periodic full sync)
+	// Process full bloom filters (periodic full sync)
 	for node, bloomB64 := range svec.BloomFull {
 		if node == d.fullCallsign() {
 			continue // They're reporting our messages, not actionable
@@ -367,16 +279,6 @@ func (d *Daemon) handleSVECBloom(svec *protocol.SVEC) {
 
 		deltaSeq := svec.DeltaSeq[node]
 		d.processDeltaBloomFilter(svec.FromNode, node, deltaB64, deltaSeq)
-	}
-
-	// Also check legacy gaps for backward compat
-	for node, gapRanges := range svec.Gaps {
-		if node == d.fullCallsign() {
-			continue
-		}
-		for _, gap := range gapRanges {
-			d.pushMessagesForGap(svec.FromNode, node, gap.Start, gap.End)
-		}
 	}
 }
 
@@ -543,125 +445,25 @@ func (d *Daemon) pushMessagesForIDs(toNode, fromNode string, messageIDs [][6]byt
 }
 
 // pushMessagesForGap sends messages for a specific node in a gap range to a target node (legacy).
-func (d *Daemon) pushMessagesForGap(toNode, fromNode string, startSeq, endSeq int) {
-	msgs, err := d.DB.GetMessagesAfterSeq(fromNode, startSeq-1)
-	if err != nil || len(msgs) == 0 {
-		return
-	}
-
-	d.Logger.Debug("pushing messages for gap", "target", fromNode, "range", fmt.Sprintf("%d-%d", startSeq, endSeq), "to", toNode, "count", len(msgs))
-
-	for _, msg := range msgs {
-		// Stop if we've passed the gap end
-		if msg.Seq != nil && *msg.Seq > endSeq {
-			break
-		}
-
-		msgFrame := d.messageRowToFrame(msg)
-		if msgFrame == nil {
-			continue
-		}
-
-		delay := d.Timing.CalculateRebroadcastDelay()
-		frags := d.Fragmenter.FragmentMessage(msgFrame)
-		if len(frags) > 0 {
-			for i, frag := range frags {
-				fragData, err := json.Marshal(frag.ToDict())
-				if err != nil {
-					d.Logger.Error("failed to marshal fragment", "err", err)
-					continue
-				}
-				fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-				d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
-			}
-		} else {
-			frameData, err := json.Marshal(msgFrame.ToDict())
-			if err != nil {
-				d.Logger.Error("failed to marshal message frame", "err", err)
-				continue
-			}
-			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
-		}
-	}
-}
-
-// requestMessages sends a REQ frame to ask a specific node for messages after a sequence (legacy).
-func (d *Daemon) requestMessages(fromNode, targetNode string, afterSeq int) {
-	req := &protocol.REQ{
-		FromNode:   d.fullCallsign(),
-		TargetNode: targetNode,
-		AfterSeq:   afterSeq,
-	}
-
-	frameData, err := json.Marshal(req.ToDict())
-	if err != nil {
-		d.Logger.Error("failed to marshal REQ frame", "err", err)
-		return
-	}
-	delay := d.Timing.CalculateSyncDelay()
-	d.NotifyTransmission("REQ", string(frameData), delay.Seconds())
-	d.Logger.Debug("sent REQ for messages", "target", targetNode, "after_seq", afterSeq, "to", fromNode)
-}
-
 func (d *Daemon) handleREQ(req *protocol.REQ) {
 	d.lastReceived = time.Now()
 
-	// New: handle missing delta requests
+	// Handle missing delta requests
 	if len(req.MissingDeltas) > 0 {
 		d.handleMissingDeltasREQ(req.FromNode, req.MissingDeltas)
-
-		// Extend activity window to prevent sync backoff during active REQ response
 		d.lastReceived = time.Now().Add(30 * time.Second)
 		return
 	}
 
-	// New: handle message ID-based requests
+	// Handle message ID-based requests
 	if len(req.MessageIDs) > 0 {
 		d.pushMessagesForIDs(req.FromNode, req.TargetNode, req.MessageIDs)
-
-		// Extend activity window to prevent sync backoff during active REQ response
 		d.lastReceived = time.Now().Add(30 * time.Second)
 		return
 	}
 
-	// Legacy: handle sequence-based requests
-	msgs, err := d.DB.GetMessagesAfterSeq(req.TargetNode, req.AfterSeq)
-	if err != nil || len(msgs) == 0 {
-		return
-	}
-
-	d.Logger.Debug("responding to REQ", "target", req.TargetNode, "after_seq", req.AfterSeq, "count", len(msgs))
-
-	for _, msg := range msgs {
-		msgFrame := d.messageRowToFrame(msg)
-		if msgFrame == nil {
-			continue
-		}
-
-		delay := d.Timing.CalculateRebroadcastDelay()
-		frags := d.Fragmenter.FragmentMessage(msgFrame)
-		if len(frags) > 0 {
-			for i, frag := range frags {
-				fragData, err := json.Marshal(frag.ToDict())
-				if err != nil {
-					d.Logger.Error("failed to marshal fragment", "err", err)
-					continue
-				}
-				fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-				d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
-			}
-		} else {
-			frameData, err := json.Marshal(msgFrame.ToDict())
-			if err != nil {
-				d.Logger.Error("failed to marshal message frame", "err", err)
-				continue
-			}
-			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
-		}
-	}
-
-	// Extend activity window to prevent sync backoff during active REQ response
-	d.lastReceived = time.Now().Add(30 * time.Second)
+	// No valid request type
+	d.Logger.Debug("received REQ with no valid request type")
 }
 
 // handleMissingDeltasREQ responds to a REQ for missing delta bloom filters.
@@ -847,9 +649,6 @@ func (d *Daemon) broadcastSVEC() {
 		return
 	}
 
-	// Compute gaps for each node we know about (legacy)
-	gaps := d.computeGaps(clock)
-
 	// Determine if we should send full bloom filters
 	sendFull := d.fullSyncCounter >= d.fullSyncInterval
 	if sendFull {
@@ -861,8 +660,6 @@ func (d *Daemon) broadcastSVEC() {
 
 	svec := &protocol.SVEC{
 		FromNode:    d.fullCallsign(),
-		Vector:      clock,
-		Gaps:        gaps,
 		BloomFull:   bloomFull,
 		BloomDelta:  bloomDelta,
 		DeltaSeq:    deltaSeq,
@@ -980,48 +777,7 @@ func (d *Daemon) getNewMessageIDsSince(node string, sinceDeltaSeq uint64) [][6]b
 
 // computeGaps finds missing sequence ranges for each node in our database.
 // Returns map[node][]GapRange where each GapRange is a missing contiguous range.
-func (d *Daemon) computeGaps(clock map[string]int) map[string][]protocol.GapRange {
-	gaps := make(map[string][]protocol.GapRange)
 
-	for node := range clock {
-		if node == d.fullCallsign() {
-			continue // Don't report gaps for ourselves
-		}
-
-		seqs, err := d.DB.GetAllSequences(node)
-		if err != nil || len(seqs) == 0 {
-			continue
-		}
-
-		// Find contiguous ranges of missing sequences
-		var missingRanges []protocol.GapRange
-		expected := 1
-		for _, seq := range seqs {
-			if seq > expected {
-				// Gap found: expected to seq-1
-				missingRanges = append(missingRanges, protocol.GapRange{
-					Start: expected,
-					End:   seq - 1,
-				})
-			}
-			expected = seq + 1
-		}
-		// Check for gap after the last sequence we have
-		maxSeq := clock[node]
-		if expected <= maxSeq {
-			missingRanges = append(missingRanges, protocol.GapRange{
-				Start: expected,
-				End:   maxSeq,
-			})
-		}
-
-		if len(missingRanges) > 0 {
-			gaps[node] = missingRanges
-		}
-	}
-
-	return gaps
-}
 
 func (d *Daemon) cleanupLoop(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
