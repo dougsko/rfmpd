@@ -14,7 +14,7 @@ RFMP Daemon is a radio frequency management platform that separates RFMP protoco
 ### Installation (User-Local)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/feature/direwolf-management/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 ```
 
 ### Configuration
