@@ -1,4 +1,4 @@
-# RF Microblog Protocol v0.4 Specification
+# RF Microblog Protocol (RFMP) Specification
 
 This document defines the RFMP wire format, encoding rules, and protocol behavior
 independent of any particular implementation language.
@@ -18,6 +18,13 @@ AX.25 UI frame (info field)
   inside
 KISS framing (TCP or serial to TNC)
 ```
+
+**Protocol evolution**: RFMP uses Protocol Buffers (proto3) for wire encoding.
+Field numbers in the `Frame` oneof (1=MSG, 2=FRAG, 3=SVEC, 4=REQ) provide
+forward/backward compatibility. New frame types are added as new field numbers;
+unknown fields are ignored by older implementations. There is no version byte
+on the wire — the daemon binary version (from `VERSION`) tracks implementation
+releases.
 
 ---
 

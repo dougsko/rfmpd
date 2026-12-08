@@ -52,8 +52,8 @@ func StartNode(id int, callsign string, apiPort, brokerPort int, verbose bool, r
   callsign: "%s"
   ssid: %d
 network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: %d
+  kiss_host: "127.0.0.1"
+  kiss_port: %d
   reconnect_interval: 2
   offline_mode: false
 protocol:

@@ -4,24 +4,24 @@ node:
   ssid: 0                 # Optional SSID modifier (0-15)
 
 network:
-  direwolf_host: "127.0.0.1"  # Direwolf TCP KISS server host
-  direwolf_port: 8001         # Direwolf TCP KISS port
-  reconnect_interval: 5       # Seconds between reconnection attempts
-  offline_mode: false         # Set to true for testing without Direwolf
+  kiss_host: "127.0.0.1"   # KISS TNC TCP server host
+  kiss_port: 8001          # KISS TNC TCP KISS port
+  reconnect_interval: 5    # Seconds between reconnection attempts
+  offline_mode: false      # Set to true for testing without a KISS TNC
 
 protocol:
-  fragment_threshold: 200     # Bytes - messages larger than this are fragmented
-  payload_encoding: none      # Encoding: none (raw), gzip, deflate, xor, reverse, shift, nibbleswap, bitrotate, lzw, base32, hex, zlib, base64, randomxor
+  fragment_threshold: 200  # Bytes - messages larger than this are fragmented
+  payload_encoding: none   # Encoding: none (raw), gzip, deflate, xor, reverse, shift, nibbleswap, bitrotate, lzw, base32, hex, zlib, base64, randomxor
 
 timing:
-  base_delay: 0.2            # Base transmission delay in seconds
-  jitter: 0.4                # Random jitter range in seconds
+  base_delay: 0.2          # Base transmission delay in seconds
+  jitter: 0.4              # Random jitter range in seconds
 
 sync:
-  sync_interval: 60          # Base seconds between SVEC heartbeat broadcasts
-  sync_interval_max: 120     # Maximum backoff interval (cap) in seconds (2 min)
-                             # Uses linear backoff: base, 2*base, 3*base... up to max
-  full_sync_interval: 60     # Send full bloom filter every N SVECs (60 = ~1 hour at 60s)
+  sync_interval: 60        # Base seconds between SVEC heartbeat broadcasts
+  sync_interval_max: 120   # Maximum backoff interval (cap) in seconds (2 min)
+                           # Uses linear backoff: base, 2*base, 3*base... up to max
+  full_sync_interval: 60   # Send full bloom filter every N SVECs (60 = ~1 hour at 60s)
 
 storage:
   database_path: "/var/lib/rfmpd/messages.db"  # SQLite database location

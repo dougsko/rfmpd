@@ -77,45 +77,6 @@ func (m *mockDaemon) IsConnected() bool {
 	return m.connected
 }
 
-func (m *mockDaemon) DirewolfStatus() map[string]interface{} {
-	return map[string]interface{}{
-		"running": m.connected,
-		"config":  "N0CALL",
-	}
-}
-
-func (m *mockDaemon) DirewolfConfig() (string, string, error) {
-	return "~/direwolf.conf", "", nil
-}
-
-func (m *mockDaemon) DirewolfStart(configPath string) error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfStop() error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfRestart(configPath string) error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfLogChannel() <-chan string {
-	return make(chan string, 100)
-}
-
-func (m *mockDaemon) DirewolfValidateConfig(configPath string) error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfValidateConfigContent(content string) error {
-	return nil
-}
-
-func (m *mockDaemon) DirewolfWriteConfig(configPath string, content string) error {
-	return nil
-}
-
 func (m *mockDaemon) GetLatestRelease() *ReleaseInfo {
 	return nil
 }
@@ -678,8 +639,8 @@ func TestStatus_Disconnected(t *testing.T) {
 	}
 	var resp map[string]interface{}
 	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp["connected_to_direwolf"] != false {
-		t.Fatalf("expected connected_to_direwolf=false, got %v", resp["connected_to_direwolf"])
+	if resp["connected_to_kiss"] != false {
+		t.Fatalf("expected connected_to_kiss=false, got %v", resp["connected_to_kiss"])
 	}
 }
 

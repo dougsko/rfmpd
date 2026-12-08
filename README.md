@@ -1,69 +1,366 @@
-# RFMP Daemon (rfmpd) - README
+# RFMP Daemon (rfmpd)
 
-## Overview
+[![Go Version](https://img.shields.io/badge/go-1.22+-blue.svg)](https://go.dev/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/dougsko/rfmpd)](https://github.com/dougsko/rfmpd/releases)
 
-RFMP Daemon is a radio frequency management platform that separates RFMP protocol handling from Direwolf configuration management. This architecture allows for:
+**RFMP Daemon** is a radio frequency mesh protocol daemon for amateur packet radio. It implements the **RF Microblog Protocol (RFMP)** — a decentralized, append-only messaging protocol for half-duplex AX.25 networks — with a web-based UI for configuration, process management, and monitoring.
 
-- **Process Isolation**: rfmpd manages Direwolf as a separate host process
-- **Web UI Management**: Edit configs, control processes, and view logs through a web interface
-- **Direct Binary Installation**: No containers, no packages - just a single binary
-- **Cross-Platform**: Supports amd64, arm64, and armv7 architectures
-
-## Quick Start
-
-### Installation (User-Local)
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
-```
-
-### Configuration
-
-1. **rfmpd config**: `~/.config/rfmpd/config.yaml`
-   - Node settings (callsign, SSID)
-   - Network settings (direwolf_host, port)
-   - API settings (port 8080)
-
-2. **Direwolf config**: `~/direwolf.conf` (or other locations)
-   - Radio device (ADEVICE)
-   - Callsign (MYCALL)
-   - PTT configuration
-   - FX25TX settings
-
-### Usage
-
-1. Start rfmpd:
-   ```bash
-   systemctl --user start rfmpd
-   ```
-   
-2. Access web UI: `http://localhost:8080`
-   - Settings → Direwolf to manage process
-   - Logs tab to view live logs (SSE)
+---
 
 ## Architecture
 
-- **rfmpd**: Main daemon process (user/system service)
-- **Direwolf**: Separate process managed by rfmpd
-- **Web UI**: React frontend communicating via REST API and SSE
-- **Protocol**: RFMP over AX.25 radio
+```
+┌────────────────────────────────────────────────────────────────────────────┐
+│                         Linux Host (Pi, Orange Pi, x86, etc.)               │
+│                                                                            │
+│  ┌──────────────┐       TCP :8001 (KISS)       ┌─────────────────────┐    │
+│  │   KISS TNC   │◄────────────────────────────►│       rfmpd         │    │
+│  │ (Direwolf,   │    AX.25 UI frames           │  (RFMP daemon)      │    │
+│  │  modem73,    │                               │                     │    │
+│  │  soundmodem, │                               │                     │    │
+│  │  kissattach) │                               │                     │    │
+│  └──────┬───────┘                               └──────────┬──────────┘    │
+│         │ audio + PTT                                     │ HTTP :8080    │    │
+│  ┌──────┴───────┐                               ┌─────────┴──────────┐    │
+│  │  Sound card  │                               │   Web UI / API    │    │
+│  │  (Digirig,   │                               │   (React + SSE)   │    │
+│  │   QMX, etc.) │                               └───────────────────┘    │
+│  └──────────────┘                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+                              │ RF (VHF/UHF/HF)
+                         ┌────┴────┐
+                         │  Radio  │
+                         └─────────┘
+```
+
+- **rfmpd**: Single Go binary. Handles RFMP protocol, message storage (SQLite), state-vector synchronization with bloom filters, fragmentation/reassembly, timing, REST API, and embedded React web UI.
+- **KISS TNC**: External process (Direwolf, modem73, soundmodem, kissattach, etc.). Handles sound card I/O, modem (1200/300 baud), PTT, KISS framing. **Managed separately by user** — rfmpd only connects via TCP KISS.
+- **Web UI**: Served from embedded static files. Real-time updates via Server-Sent Events (SSE). No external dependencies at runtime.
+
+---
 
 ## Features
 
-- **Config Validation**: Prevents invalid config syntax
-- **Process Management**: Start/stop/restart Direwolf
-- **Log Streaming**: Real-time log tailing via browser
-- **Multi-Node**: Each node operates independently but can exchange messages
-- **Cross-Platform**: Works on x86_64, arm64, armv7
+### Protocol (RFMP)
+- **Binary wire format**: Protocol Buffers (proto3) — 30–50% smaller than text-based v0.3
+- **Frame types**: `MSG` (messages), `FRAG` (fragmented messages), `SVEC` (state vectors), `REQ` (sync requests)
+- **Message IDs**: Deterministic SHA-256 (48-bit) from `from_node + timestamp + body` — enables deduplication
+- **Per-node sequence numbers**: Monotonic counters for synchronization
+- **Fragmentation**: Automatic splitting of messages > threshold (default 200 bytes) with reassembly timeout (5 min)
+- **Sync**: Periodic SVEC broadcasts with **bloom filter synchronization** (full + incremental delta filters)
+- **Delta sync**: Incremental bloom filters with sequence tracking, gap detection, and REQ fallback
+- **Adaptive bloom sizing**: Filter size scales with message count per node
+- **Exponential backoff**: SVEC interval backs off linearly (base, 2×base, 3×base… up to max) when no inbound traffic heard
 
-## Supported Platforms
+### Daemon Capabilities
+- **SQLite storage**: Messages, fragments, nodes, channels, users, vector clock, transmission queue
+- **Transmission queue**: Persistent, priority-scheduled with retry/backoff
+- **Payload encoding**: 14 built-in encodings (none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor) with single-byte wire ID prefix
+- **Offline mode**: Run without a KISS TNC for development/testing
+- **RF simulator**: Built-in KISS broker (`cmd/rf-sim`) for multi-node CI testing with packet loss, latency, baud-rate limiting
+- **Hardware display**: Optional `rfmp-display` binary for small LCD/OLED screens (keyboard/LED/framebuffer)
 
-- **Architectures**: linux/amd64, linux/arm64, linux/armv7
-- **OS**: Linux (tested on Fedora, Debian/Ubuntu)
+### Web UI (React, embedded)
+- **Messages timeline**: Channel-filtered, infinite scroll, reply threading, author badges
+- **Channel management**: Create/delete channels, per-channel message counts
+- **Node list**: Active nodes with last-seen, message/sync/req counts
+- **Settings** (all persisted to `config.yaml`):
+  - Node: callsign, SSID
+  - Network: KISS host/port, offline mode
+  - Protocol: fragment threshold, payload encoding (dropdown of 14)
+  - Timing: base delay, jitter
+  - Sync: base/max interval, full sync interval
+  - Logging: level, file rotation
+  - **TNC tab**: Configure KISS host/port, offline mode (TNC managed externally)
+- **System**: Version check, GitHub release auto-update (downloads + replaces binary, restarts service)
+- **Theme**: Light/dark toggle (persisted in localStorage)
+- **Responsive**: Mobile-first, works on phone browsers
 
-## Troubleshooting
+### API (REST + SSE)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/health` | Health check |
+| GET | `/messages` | List messages (query: `limit`, `channel`, `from_node`, `before`) |
+| POST | `/messages` | Send message (`channel`, `body`, `reply_to?`, `author?`) |
+| GET | `/messages/:id` | Get single message |
+| GET | `/nodes` | Active nodes (query: `active_hours`) |
+| GET | `/channels` | List channels |
+| POST | `/channels` | Create channel |
+| DELETE | `/channels/:name` | Delete channel (if empty) |
+| GET | `/status` | Daemon status (version, uptime, connected, callsign, stats) |
+| GET | `/callsign` | Get current callsign/SSID |
+| POST | `/callsign` | Set callsign/SSID (persists) |
+| GET | `/config` | Full config (for UI settings form) |
+| PUT | `/config` | Update config (merged, validated, persisted) |
+| GET | `/encoding` | Current + available payload encodings |
+| PUT | `/encoding` | Change payload encoding (persists) |
+| GET | `/stream` | SSE: real-time messages, status, TNC connection state |
+| GET | `/update/check` | Check GitHub for latest release |
+| POST | `/update/install` | Download & install latest release (restarts service) |
+| POST | `/shutdown` | Shutdown host (requires root) |
 
-- **Port 8080 in use**: `pkill -f rfmpd; systemctl --user restart rfmpd`
-- **Direwolf not connecting**: Check `direwolf.conf` ADEVICE setting
-- **Audio issues**: Run `arecord -l` to verify audio device
-- **Direwolf config errors**: Check for invalid characters or missing directives
+---
+
+## Quick Start
+
+### One-line install (user-local, no root)
+```bash
+curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
+```
+The script:
+1. Detects your OS
+2. Creates `~/.local/bin`, `~/.config/rfmpd`, `~/.local/share/rfmpd`
+3. Downloads latest `rfmpd` + `rfmp-display` binaries for your arch (amd64/arm64/armv7)
+4. Prompts for your callsign, writes `~/.config/rfmpd/config.yaml`
+5. Installs systemd **user** service (`systemctl --user enable rfmpd`)
+
+**You must install and configure a KISS TNC (Direwolf, modem73, etc.) separately.**
+
+### Manual binary install
+```bash
+# Download release for your architecture
+ARCH=amd64  # or arm64, armv7
+curl -fsSL "https://github.com/dougsko/rfmpd/releases/latest/download/rfmpd-v0.5.4-linux-${ARCH}.tar.gz" | tar -xz
+sudo install -m 0755 rfmpd /usr/local/bin/rfmpd
+sudo install -m 0755 rfmp-display /usr/local/bin/rfmp-display
+```
+
+### Build from source
+```bash
+git clone https://github.com/dougsko/rfmpd
+cd rfmpd
+go build -ldflags="-s -w" -o rfmpd .
+go build -ldflags="-s -w" -o rfmp-display ./cmd/rfmp-display
+```
+
+---
+
+## Configuration
+
+### rfmpd config (`~/.config/rfmpd/config.yaml` or `/etc/rfmpd/config.yaml`)
+```yaml
+node:
+  callsign: "N0CALL"      # REQUIRED - your callsign
+  ssid: 0                 # Optional SSID (0-15)
+
+network:
+  kiss_host: "127.0.0.1"   # KISS TNC TCP server host
+  kiss_port: 8001          # KISS TNC TCP KISS port
+  reconnect_interval: 5    # Seconds between reconnection attempts
+  offline_mode: false      # true = run without a KISS TNC
+
+protocol:
+  fragment_threshold: 200  # bytes, messages larger are fragmented
+  payload_encoding: none   # none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor
+
+timing:
+  base_delay: 0.2         # seconds
+  jitter: 0.4             # seconds, random added to base
+
+sync:
+  sync_interval: 60       # base SVEC interval (seconds)
+  sync_interval_max: 120  # max backoff cap (seconds)
+  full_sync_interval: 60  # send full bloom filter every N SVECs
+
+storage:
+  database_path: "/var/lib/rfmpd/messages.db"
+
+api:
+  host: "0.0.0.0"
+  port: 8080
+  cors_origins: ["*"]
+
+logging:
+  level: "INFO"           # DEBUG, INFO, WARNING, ERROR
+  file: "/var/log/rfmpd/rfmpd.log"
+  max_size: 10485760      # 10 MB
+  backup_count: 5
+```
+
+### KISS TNC Configuration
+
+rfmpd connects to a KISS TNC over TCP. You must run a KISS TNC (Direwolf, modem73, soundmodem, kissattach, etc.) separately and configure it to listen on the TCP port specified by `kiss_port`.
+
+**Direwolf example** (`~/direwolf.conf`):
+```ini
+# Sound card (ALSA) - REQUIRED, find with: arecord -l
+ADEVICE=plughw:2,0
+
+# KISS TCP server (rfmpd connects here)
+KISSPORT=8001
+
+# Modem speed
+MODEM=1200
+
+# Your callsign (must match rfmpd config)
+MYCALL=N0CALL
+
+# PTT via wfview/Hamlib on localhost:4533
+PTT RIG 2 localhost:4533
+
+# Forward error correction
+FX25TX
+```
+
+**modem73 example**: Configure modem73 to expose a KISS TCP server on port 8001. See modem73 documentation.
+MYCALL=N0CALL
+
+# PTT via wfview/Hamlib on localhost:4533
+PTT RIG 2 localhost:4533
+
+# Forward error correction (recommended)
+FX25TX
+```
+
+---
+
+## Running
+
+### User service (installed by install.sh)
+```bash
+systemctl --user start rfmpd
+systemctl --user enable rfmpd
+loginctl enable-linger $USER  # persist across logout
+journalctl --user -u rfmpd -f
+```
+
+### System service (root install)
+```bash
+sudo systemctl start rfmpd
+sudo systemctl enable rfmpd
+journalctl -u rfmpd -f
+```
+
+### Foreground (development)
+```bash
+rfmpd -c ~/.config/rfmpd/config.yaml
+# Verbose: rfmpd -c ~/.config/rfmpd/config.yaml -v
+# Simulator: rfmpd -c ~/.config/rfmpd/config.yaml --sim --sim-port 8055
+```
+
+### Web UI
+Open `http://<host>:8080` in a browser.
+
+---
+
+## Testing & Simulation
+
+### RF Simulator (multi-node, no radio needed)
+```bash
+# Build
+go build -o rfmpd .
+go build -o rf-sim ./cmd/rf-sim
+
+# Run scenarios (starts broker + multiple rfmpd instances)
+./rf-sim                          # all scenarios
+./rf-sim -continuous -churn-duration 60s  # continuous churn test
+./rf-sim -baud 1200              # simulate 1200 baud channel
+./rf-sim -verbose                # show broker traffic
+```
+
+Scenarios include: basic messaging, late-joiner SVEC sync, crash recovery, partition heal, fragmentation stress, multi-client WebSocket, poor reception, large payloads, high volume, heavy loss (40%), rapid crash cycling, rapid churn.
+
+### Bot (API load testing)
+```bash
+python3 bot.py --ip 192.168.1.6:8080 --delay 10
+python3 bot.py  # defaults to two hardcoded test nodes
+```
+
+---
+
+## Hardware
+
+| Device | USB ID | ALSA Device | PTT Method |
+|--------|--------|-------------|------------|
+| Digirig | `10c4:ea60` | `plughw:CARD=CODEC,DEV=0` | Serial RTS |
+| Digirig Lite | `0d8c:0012` (CM108) | `plughw:CARD=CODEC,DEV=0` | CM108 GPIO |
+| QMX | `0483:a34c` | `plughw:CARD=QMX,DEV=0` | Hamlib CAT |
+
+Find your device:
+```bash
+arecord -l
+# Example output:
+# card 2: CODEC [USB Audio CODEC], device 0: USB Audio [USB Audio]
+#   Subdevices: 1/1
+#   Subdevice #0: subdevice #0
+# → ADEVICE=plughw:2,0
+```
+
+### Carrier HAT (KiCad)
+`hardware/carrier-hat/` — PCB for Raspberry Pi Zero 2W / Orange Pi Zero 2W with:
+- USB-C power + data
+- Digirig/Digirig Lite / QMX footprint
+- GPIO header for PTT/LED
+- `generate_pcb.py` for parameterized fabrication
+
+### Enclosure (OpenSCAD)
+`hardware/enclosure/pager-enclosure.scad` — 3D printable pager-style case.
+
+---
+
+## Protocol Specification
+
+- **PROTOCOL.md** — Implementation-focused spec with wire format, frame types, fragmentation, sync, AX.25/KISS framing, test vectors
+- **rfmp-rfc.txt** — RFC-style informational memo
+- **test_vectors.json** — Machine-readable conformance vectors (protobuf, message IDs, fragmentation, KISS, AX.25)
+
+---
+
+## Project Structure
+
+```
+rfmpd/
+├── cmd/
+│   ├── rf-sim/          # RF network simulator (broker + scenarios)
+│   └── rfmp-display/    # Hardware display client (LCD/OLED)
+├── docs/
+│   ├── PROTOCOL.md      # Protocol specification
+│   └── rfmp-rfc.txt     # RFC-style memo
+├── hardware/
+│   ├── carrier-hat/     # KiCad PCB (generate_pcb.py)
+│   └── enclosure/       # OpenSCAD + STL
+├── internal/
+│   ├── api/             # REST API + SSE + embedded web UI
+│   ├── config/          # YAML config with defaults & persistence
+│   ├── daemon/          # Core daemon (run loops, frame handling, sync)
+│   ├── encoding/        # 14 payload encodings + registry
+│   ├── network/         # AX.25, KISS, KISS client
+│   ├── protocol/        # RFMP frames (MSG/FRAG/SVEC/REQ), protobuf, parser
+│   ├── storage/         # SQLite database (messages, nodes, channels, queue)
+│   ├── sync/            # Bloom filters, timing/delay calculations
+│   └── version/         # Version info
+├── web/                 # React web UI source (embedded at build)
+│   ├── static/css/style.css
+│   ├── static/js/app.js
+│   └── index.html
+├── bot.py               # Chatter bot for API testing
+├── config.yaml.example  # Sample config
+├── install.sh           # One-line installer
+├── main.go              # Entry point
+├── go.mod / go.sum
+├── openapi.yaml         # OpenAPI 3.0 spec
+├── test_vectors.json    # Protocol conformance vectors
+├── DEPLOYMENT.md        # Detailed deployment guide
+├── FINAL_SUMMARY.md     # Project completion summary
+├── INSTALL_SUMMARY.md   # Installation verification
+├── LICENSE              # MIT
+├── Makefile
+└── VERSION
+```
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
+
+---
+
+## Links
+
+- **GitHub**: https://github.com/dougsko/rfmpd
+- **Releases**: https://github.com/dougsko/rfmpd/releases
+- **Protocol Spec**: [docs/PROTOCOL.md](docs/PROTOCOL.md)
+- **RFC**: [docs/rfmp-rfc.txt](docs/rfmp-rfc.txt)
+- **Deployment Guide**: [DEPLOYMENT.md](DEPLOYMENT.md)

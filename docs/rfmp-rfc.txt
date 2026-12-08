@@ -6,8 +6,6 @@ Category: Informational
 
         RF Microblog Protocol (RFMP) Specification
 
-                       Version 0.4
-
 Status of This Memo
 
    This memo provides information for the amateur radio packet
@@ -24,6 +22,12 @@ Abstract
    synchronization.  The protocol operates over 1200 baud VHF
    and 300 baud HF links via KISS-framed connections to a
    Terminal Node Controller (TNC).
+
+   RFMP uses Protocol Buffers (proto3) for wire encoding.  Field
+   numbers in the Frame oneof (1=MSG, 2=FRAG, 3=SVEC, 4=REQ)
+   provide forward/backward compatibility.  New frame types are
+   added as new field numbers; unknown fields are ignored by older
+   implementations.  There is no version byte on the wire.
 
 Table of Contents
 
@@ -95,9 +99,9 @@ Table of Contents
      (d) Support both short-range VHF (1200 baud) and
          long-range HF (300 baud) operation.
 
-   This document specifies RFMP version 0.4, which replaced the
-   text-based wire format of version 0.3 with Protocol Buffers
-   binary encoding, yielding 30-50% airtime savings.
+   This document specifies the current RFMP wire format, which uses
+   Protocol Buffers binary encoding, yielding 30-50% airtime savings
+   compared to the prior text-based wire format.
 
 2.  Terminology
 

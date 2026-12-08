@@ -1,0 +1,20 @@
+{
+  "extends": [],
+  "plugins": [],
+  "rules": {
+    "property-no-unknown": true,
+    "declaration-block-no-duplicate-properties": true,
+    "block-no-empty": true,
+    "selector-pseudo-class-no-unknown": [true, {
+      "ignorePseudoClasses": ["global", "local", "deep"]
+    }],
+    "at-rule-no-unknown": [true, {
+      "ignoreAtRules": ["custom-media", "import", "media", "supports", "keyframes", "layer", "property", "container"]
+    }],
+    "no-duplicate-selectors": true
+  },
+  "ignoreFiles": [
+    "static/css/style.built.css",
+    "node_modules/**"
+  ]
+}

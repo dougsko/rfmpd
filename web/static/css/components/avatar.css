@@ -1,0 +1,301 @@
+/* ==========================================================================
+   Avatar — Image, Initials, Status, Sizes, Groups
+   ========================================================================== */
+
+/* ==========================================================================
+   Base Avatar
+   ========================================================================== */
+.avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+  font-weight: var(--font-weight-bold);
+  vertical-align: middle;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+/* ==========================================================================
+   Avatar Sizes
+   ========================================================================== */
+.avatar-xs {
+  width: 24px;
+  height: 24px;
+  font-size: var(--text-xs);
+}
+
+.avatar-sm {
+  width: 32px;
+  height: 32px;
+  font-size: var(--text-sm);
+}
+
+.avatar-md {
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-base);
+}
+
+.avatar-lg {
+  width: 56px;
+  height: 56px;
+  font-size: var(--text-lg);
+}
+
+.avatar-xl {
+  width: 80px;
+  height: 80px;
+  font-size: var(--text-xl);
+}
+
+.avatar-2xl {
+  width: 120px;
+  height: 120px;
+  font-size: var(--text-3xl);
+}
+
+/* ==========================================================================
+   Avatar Shapes
+   ========================================================================== */
+.avatar-square {
+  border-radius: var(--radius-md);
+}
+
+.avatar-square-sm {
+  border-radius: var(--radius-sm);
+}
+
+.avatar-square-lg {
+  border-radius: var(--radius-lg);
+}
+
+/* ==========================================================================
+   Avatar with Status Badge
+   ========================================================================== */
+.avatar-with-status {
+  position: relative;
+}
+
+.avatar-with-status .avatar-badge {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 25%;
+  height: 25%;
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--color-bg-primary);
+  box-shadow: var(--shadow-1);
+}
+
+[data-theme="dark"] .avatar-with-status .avatar-badge {
+  border-color: var(--color-bg-primary);
+}
+
+/* Size-specific badge positioning */
+.avatar-xs .avatar-badge { width: 8px; height: 8px; bottom: -1px; right: -1px; }
+.avatar-sm .avatar-badge { width: 10px; height: 10px; bottom: -1px; right: -1px; }
+.avatar-md .avatar-badge { width: 12px; height: 12px; bottom: 0; right: 0; }
+.avatar-lg .avatar-badge { width: 16px; height: 16px; bottom: 0; right: 0; }
+.avatar-xl .avatar-badge { width: 20px; height: 20px; bottom: 2px; right: 2px; }
+.avatar-2xl .avatar-badge { width: 28px; height: 28px; bottom: 4px; right: 4px; }
+
+/* ==========================================================================
+   Avatar Group (Stacked)
+   ========================================================================== */
+.avatar-group {
+  display: inline-flex;
+}
+
+.avatar-group .avatar {
+  border: 2px solid var(--color-bg-primary);
+  margin-left: -8px;
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+[data-theme="dark"] .avatar-group .avatar {
+  border-color: var(--color-bg-primary);
+}
+
+.avatar-group .avatar:first-child {
+  margin-left: 0;
+}
+
+.avatar-group .avatar:hover,
+.avatar-group .avatar:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-3);
+  z-index: 1;
+}
+
+.avatar-group .avatar:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: -2px;
+}
+
+/* Avatar group with count */
+.avatar-group .avatar-more {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  border-color: var(--color-bg-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+[data-theme="dark"] .avatar-group .avatar-more {
+  border-color: var(--color-bg-primary);
+}
+
+/* ==========================================================================
+   Avatar Stack (Vertical)
+   ========================================================================== */
+.avatar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.avatar-stack .avatar {
+  margin-left: 0;
+}
+
+/* ==========================================================================
+   Avatar Initials Generation (CSS-only fallback)
+   ========================================================================== */
+/* Used when no image is available - initials set via data-initials attribute */
+.avatar[data-initials]::before {
+  content: attr(data-initials);
+  text-transform: uppercase;
+}
+
+/* Color variants for initials (based on hash of name) */
+.avatar-color-0 { background: #1d9bf0; } /* Blue */
+.avatar-color-1 { background: #00ba7c; } /* Green */
+.avatar-color-2 { background: #f4212e; } /* Red */
+.avatar-color-3 { background: #ffad00; } /* Yellow */
+.avatar-color-4 { background: #7c3aed; } /* Purple */
+.avatar-color-5 { background: #ec4899; } /* Pink */
+.avatar-color-6 { background: #06b6d4; } /* Cyan */
+.avatar-color-7 { background: #f97316; } /* Orange */
+
+/* ==========================================================================
+   Avatar Placeholder (Loading/Error)
+   ========================================================================== */
+.avatar-placeholder {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-tertiary);
+}
+
+.avatar-placeholder::before {
+  content: "";
+  width: 50%;
+  height: 50%;
+  background: currentcolor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E") center/contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+
+/* ==========================================================================
+   Avatar in Message Context
+   ========================================================================== */
+.message-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-base);
+}
+
+.message-avatar .avatar-badge {
+  width: 12px;
+  height: 12px;
+  bottom: 0;
+  right: 0;
+}
+
+/* ==========================================================================
+   Avatar in Sidebar/User Info
+   ========================================================================== */
+.user-avatar {
+  width: 48px;
+  height: 48px;
+  font-size: var(--text-lg);
+}
+
+.user-avatar .avatar-badge {
+  width: 14px;
+  height: 14px;
+  bottom: 0;
+  right: 0;
+}
+
+/* ==========================================================================
+   Clickable Avatar
+   ========================================================================== */
+.avatar-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.avatar-link:focus-visible .avatar {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.avatar-link:hover .avatar {
+  transform: scale(1.05);
+}
+
+/* ==========================================================================
+   Avatar Accessibility
+   ========================================================================== */
+.avatar[aria-label] {
+  /* Screen reader label provided via aria-label */
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .avatar-group .avatar,
+  .avatar-link:hover .avatar {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* High contrast */
+@media (forced-colors: active) {
+  .avatar {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+  
+  .avatar-group .avatar {
+    border-color: Canvas;
+  }
+  
+  .avatar-badge {
+    forced-color-adjust: none;
+    border-color: Canvas;
+  }
+}
+
+/* Print */
+@media print {
+  .avatar {
+    border: 1px solid #ccc;
+  }
+  
+  .avatar-group .avatar {
+    border-color: white;
+    margin-left: -4px;
+  }
+}

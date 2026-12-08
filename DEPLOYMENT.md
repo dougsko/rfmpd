@@ -1,6 +1,6 @@
 # RFMP Daemon Deployment
 
-This document describes how rfmpd is installed and deployed using the separated architecture where rfmpd runs as a single binary and manages Direwolf as a separate host process.
+This document describes how rfmpd is installed and deployed. rfmpd runs as a single binary and connects to a KISS TNC (Direwolf, modem73, soundmodem, kissattach, etc.) over TCP. The TNC is managed separately by the user.
 
 ---
 
@@ -8,33 +8,33 @@ This document describes how rfmpd is installed and deployed using the separated 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│                    Linux host (Orange Pi Zero 2W, RPi, etc.)           │
+│                    Linux host (Orange Pi Zero 2W, RPi, x86, etc.)      │
 │                                                                       │
 │  ┌─────────────┐       TCP :8001        ┌──────────────────────┐     │
-│  │  Direwolf   │◄─────── KISS ─────────►│       rfmpd          │     │
-│  │  (TNC)      │                         │  (RFMP daemon)       │     │
+│  │  KISS TNC   │◄─────── KISS ─────────►│       rfmpd          │     │
+│  │ (Direwolf,  │    AX.25 UI frames     │  (RFMP daemon)       │     │
+│  │  modem73,   │                         │                      │     │
+│  │  soundmodem,│                         │                      │     │
+│  │  kissattach)│                         │                      │     │
 │  └──────┬──────┘                         └──────────┬───────────┘     │
 │         │ audio + PTT                               │ HTTP :8080      │     │
 │  ┌──────┴──────┐                         ┌──────────┴───────────┐     │
 │  │  Sound card │                         │   Web UI / API       │     │
-│  │  (Digirig)  │                         │   (browser client)   │     │
-│  └──────┴──────┘                         └──────────────────────┘     │
-│                                                                        │
+│  │  (Digirig,  │                         │   (React + SSE)      │     │
+│  │   QMX, etc.)│                         └──────────────────────┘     │
+│  └────────────┘                                                        │
 └────────────────────────────────────────────────────────────────────────┘
-          │ RF
-       ┌──┴──┐
-       │Radio│
-       └─────┘
+                              │ RF
+                         ┌────┴────┐
+                         │  Radio  │
+                         └─────────┘
 ```
 
-**rfmpd** connects to Direwolf over TCP KISS (default `127.0.0.1:8001`).
-Direwolf handles the sound card, modem, and PTT control. rfmpd handles
-protocol logic, storage, sync, and the web interface.
+**rfmpd** connects to a KISS TNC over TCP KISS (default `127.0.0.1:8001`).
+The TNC handles sound card I/O, modem (1200/300 baud), PTT, and KISS framing.
+rfmpd handles RFMP protocol logic, storage, sync, and the web interface.
 
-rfmpd manages Direwolf as a child process using Go's `exec.Command`:
-- Starts/stops/restarts Direwolf via the web UI or API
-- Streams Direwolf logs via Server-Sent Events (SSE)
-- Validates and edits Direwolf config file
+**rfmpd does NOT manage the TNC process.** You must start/stop/configure your TNC separately.
 
 ---
 
@@ -51,14 +51,13 @@ wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 ```
 
 The install script:
-1. Detects your OS and package manager
-2. Prompts to install Direwolf if missing
-3. Detects audio devices via `arecord -l`
-4. Creates user-local directories (`~/.local/bin`, `~/.config/rfmpd`, `~/.local/share/rfmpd`)
-5. Installs `rfmpd` and `rfmp-display` binaries
-6. Generates initial `config.yaml` with your callsign
-7. Creates a sample Direwolf config (`~/direwolf.conf`)
-8. Installs a systemd user service (or system service if run as root)
+1. Detects your OS
+2. Creates user-local directories (`~/.local/bin`, `~/.config/rfmpd`, `~/.local/share/rfmpd`)
+3. Installs `rfmpd` and `rfmp-display` binaries
+4. Generates initial `config.yaml` with your callsign
+5. Installs a systemd user service (or system service if run as root)
+
+**The install script does NOT install or configure a KISS TNC.** You must set that up separately.
 
 ---
 
@@ -71,8 +70,6 @@ The install script:
 | `~/.config/rfmpd/config.yaml` | Daemon configuration |
 | `~/.local/share/rfmpd/messages.db` | SQLite message database |
 | `~/.local/share/rfmpd/logs/rfmpd.log` | Daemon log file |
-| `~/.local/share/rfmpd/direwolf.log` | Direwolf log file |
-| `~/direwolf.conf` | Direwolf config (auto-discovered) |
 | `~/.config/systemd/user/rfmpd.service` | User systemd service |
 
 If installed as root (system-wide):
@@ -84,27 +81,42 @@ If installed as root (system-wide):
 
 ---
 
-## 4. Direwolf Configuration
+## 4. KISS TNC Configuration
 
-Direwolf config is auto-discovered from standard locations (first match):
-1. `~/direwolf.conf`
-2. `~/.config/direwolf.conf`
-3. `~/config/direwolf.conf`
-4. `~/config/direwolf/direwolf.conf`
-5. `./direwolf.conf`
+rfmpd connects to a KISS TNC over TCP. Configure in `~/.config/rfmpd/config.yaml`:
 
-The install script creates a sample `~/direwolf.conf` with:
-- `ADEVICE` - ALSA audio device (e.g., `plughw:2,0` for USB Audio CODEC)
-- `KISSPORT=8001` - KISS TCP port rfmpd connects to
-- `MODEM=1200` - Modem speed (1200 baud VHF, 300 baud HF)
-- `MYCALL` - Callsign (from install prompt)
-- `PTT` - Push-to-talk method (Hamlib/wfview on localhost:4533)
-- `FX25TX` - Forward error correction
+```yaml
+network:
+  kiss_host: "127.0.0.1"   # TNC host (where KISS TCP server listens)
+  kiss_port: 8001          # KISS TCP port
+  reconnect_interval: 5    # Seconds between reconnection attempts
+  offline_mode: false      # Set true to run without a TNC
+```
 
-**Critical**: Edit `~/direwolf.conf` after install to set:
-- `ADEVICE` to match your sound card (use `arecord -l` to find it)
-- `MYCALL` to your actual callsign
-- `PTT` for your radio (e.g., `PTT RIG 2 localhost:4533` for wfview)
+### Supported KISS TNCs
+
+| TNC | Description | KISS Port Config |
+|-----|-------------|------------------|
+| **Direwolf** | Software TNC, sound card modem | `KISSPORT=8001` in `direwolf.conf` |
+| **modem73** | Icom IC-7300/9700 integrated modem | Typically port 8001 |
+| **soundmodem** | Linux kernel soundmodem | `kissattach` or `smctl` |
+| **kissattach** | Linux kernel AX.25/KISS | `kissattach /dev/ttyUSB0` |
+| **Mobilinkd TNC3** | Hardware TNC, Bluetooth | Configured via app |
+
+### Direwolf Example (`~/direwolf.conf`)
+
+```ini
+ADEVICE=plughw:2,0          # Your sound card (find with: arecord -l)
+KISSPORT=8001               # KISS TCP port rfmpd connects to
+MODEM=1200                  # Modem speed (1200 baud VHF, 300 baud HF)
+MYCALL=N0CALL               # Your callsign
+PTT RIG 2 localhost:4533    # PTT via wfview/Hamlib on localhost:4533
+FX25TX                      # Forward error correction
+```
+
+### modem73 Example
+
+Configure modem73 to expose a KISS TCP server on port 8001. See modem73 documentation.
 
 ---
 
@@ -140,86 +152,89 @@ rfmpd -c ~/.config/rfmpd/config.yaml
 
 ---
 
-## 6. Direwolf Management via Web UI
+## 6. Web UI
 
-Open `http://<host>:8080` → Settings → **Direwolf** tab:
+Open `http://<host>:8080` in a browser.
 
-- **Status**: Shows running/stopped state
-- **Start/Stop/Restart**: Controls the Direwolf process
-- **Config Editor**: Edit `direwolf.conf` directly in browser
-- **Live Logs**: SSE stream of Direwolf stdout/stderr
+The Settings page shows:
+- **Node**: Callsign, SSID
+- **Network**: KISS host/port, offline mode
+- **Protocol**: Fragment threshold, payload encoding
+- **Timing/Sync/Logging**: All configurable
 
-All actions are performed by rfmpd managing Direwolf as a child process -
-no separate systemd unit for Direwolf needed.
+**No TNC management tab** — you manage your KISS TNC externally.
 
 ---
 
-## 6. Hardware Profiles (for reference)
+## 7. Hardware Profiles (for reference)
 
 | Device | USB ID | ALSA Device | PTT Method |
 |--------|--------|-------------|------------|
 | Digirig | `10c4:ea60` | `plughw:CARD=CODEC,DEV=0` | Serial RTS |
 | Digirig Lite | `0d8c:0012` (CM108) | `plughw:CARD=CODEC,DEV=0` | CM108 GPIO |
 | QMX | `0483:a34c` | `plughw:CARD=QMX,DEV=0` | Hamlib CAT |
+| IC-7300 | `0483:a34c` | `plughw:CARD=IC-7300,DEV=0` | CAT (modem73) |
 
-Find your device with `arecord -l` and set `ADEVICE=plughw:X,Y` in
-`~/direwolf.conf`.
-
-For wfview/Hamlib PTT on port 4533:
-```
-PTT RIG 2 localhost:4533
+Find your device:
+```bash
+arecord -l
+# Example output:
+# card 2: CODEC [USB Audio CODEC], device 0: USB Audio [USB Audio]
+# → ADEVICE=plughw:2,0
 ```
 
 ---
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| rfmpd says "connecting to Direwolf..." | Direwolf not running or wrong port | Check Direwolf status in web UI; verify `KISSPORT=8001` |
+| rfmpd says "connecting to KISS TNC..." | TNC not running or wrong port | Start your TNC; verify `kiss_host`/`kiss_port` in config |
 | "Permission denied" on sound device | User not in audio group | `sudo usermod -aG audio $USER` then re-login |
-| Direwolf fails to start | Wrong ALSA device in config | Run `arecord -l`, update `ADEVICE` in config |
+| TNC fails to start | Wrong ALSA device in TNC config | Run `arecord -l`, update TNC config |
 | Port 8080 in use | Another process using port | Kill conflicting process or change API port |
-| "Failed to connect to Direwolf" | Direwolf not running | Start Direwolf first, then rfmpd |
+| "Failed to connect to KISS TNC" | TNC not running | Start TNC first, then rfmpd |
+| No messages syncing | TNC not on same frequency | Verify both nodes on same RF frequency |
 
 ---
 
-## 8. Multi-Node Testing
+## 9. Multi-Node Testing
 
 To test RFMP sync between two machines:
 
 1. Install rfmpd on both machines using install.sh
 2. Configure different callsigns in `~/.config/rfmpd/config.yaml` (e.g., `N0CALL-1`, `N0CALL-2`)
-3. Configure identical Direwolf settings on both (same frequency, baud rate)
-4. Start rfmpd on both machines
-5. Use the web UI or API to send messages from one node
-6. Messages will sync via RFMP over the radio link (AX.25 KISS)
+3. Configure identical KISS TNC settings on both (same frequency, baud rate)
+4. Start TNC on both machines
+5. Start rfmpd on both machines
+6. Use the web UI or API to send messages from one node
+7. Messages will sync via RFMP over the radio link (AX.25 KISS)
 
 Note: RFMP sync happens over the radio link (KISS/AX.25), not over IP.
 Both nodes must be on the same frequency and able to hear each other.
 
 ---
 
-## 9. Uninstalling
+## 10. Uninstalling
 
 To remove rfmpd while keeping your configuration and data:
 ```bash
-sudo apt remove rfmpd   # or: sudo dnf remove rfmpd  / sudo yum remove rfmpd
+rm -rf ~/.local/bin/rfmpd ~/.local/bin/rfmp-display ~/.config/rfmpd ~/.local/share/rfmpd
 ```
 
 To remove everything including configuration and data files:
 ```bash
-rm -rf ~/.local/bin/rfmpd ~/.local/bin/rfmp-display ~/.config/rfmpd ~/.local/share/rfmpd ~/direwolf.conf
+rm -rf ~/.local/bin/rfmpd ~/.local/bin/rfmp-display ~/.config/rfmpd ~/.local/share/rfmpd
 ```
 
 ---
 
-## 10. Project Structure
+## 11. Project Structure
 
 (See the project structure section in the main README for the full directory layout)
 
 ---
 
-## 11. License
+## 12. License
 
 MIT License

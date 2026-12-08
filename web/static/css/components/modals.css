@@ -1,0 +1,396 @@
+/* ==========================================================================
+   Modals — Base Modal, Settings Modal, Confirmation Modal
+   ========================================================================== */
+
+/* ==========================================================================
+   Modal Overlay
+   ========================================================================== */
+.modal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--color-bg-overlay);
+  z-index: var(--z-modal-backdrop);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--transition-normal), visibility var(--transition-normal);
+  overscroll-behavior: contain;
+}
+
+.modal.active,
+.modal[aria-hidden="false"] {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Prevent body scroll when modal is open */
+body.modal-open {
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* ==========================================================================
+   Modal Content
+   ========================================================================== */
+.modal-content {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  background: var(--color-bg-primary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-5);
+  transform: scale(0.95) translateY(20px);
+  opacity: 0;
+  transition: transform var(--transition-normal),
+              opacity var(--transition-normal);
+}
+
+.modal.active .modal-content,
+.modal[aria-hidden="false"] .modal-content {
+  transform: scale(1) translateY(0);
+  opacity: 1;
+}
+
+/* Focus trap */
+.modal:focus-within .modal-content {
+  /* Focus styles handled by individual elements */
+}
+
+/* ==========================================================================
+   Modal Header
+   ========================================================================== */
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.modal-header h2 {
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  line-height: var(--line-height-tight);
+  flex: 1;
+}
+
+.modal-header p {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  margin-top: var(--space-1);
+  line-height: var(--line-height-normal);
+}
+
+.modal-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-full);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast),
+              color var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.modal-close:hover {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+}
+
+.modal-close:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Modal Body
+   ========================================================================== */
+.modal-body {
+  padding: var(--space-5) var(--space-6);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* ==========================================================================
+   Modal Footer
+   ========================================================================== */
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-6);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-secondary);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+}
+
+.modal-footer .btn {
+  min-width: 100px;
+}
+
+/* ==========================================================================
+   Settings Modal Specific
+   ========================================================================== */
+.settings-modal-content {
+  max-width: 520px;
+}
+
+.settings-body {
+  max-height: 55vh;
+}
+
+.settings-section {
+  margin-bottom: var(--space-6);
+}
+
+.settings-section:last-child {
+  margin-bottom: 0;
+}
+
+.settings-section-title {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: var(--space-3);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+}
+
+.settings-row:not(:last-child) {
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-label-text {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.settings-label-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.settings-control {
+  flex-shrink: 0;
+  min-width: 120px;
+}
+
+.settings-control .input,
+.settings-control select {
+  width: auto;
+  min-width: 120px;
+}
+
+/* Fixed sections (appearance, version) */
+.settings-fixed-section {
+  margin-top: auto;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.settings-appearance {
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+}
+
+.settings-version {
+  text-align: center;
+  padding: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.settings-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--color-bg-primary);
+  border-top: 1px solid var(--color-border-subtle);
+  padding: var(--space-4) var(--space-6);
+  margin: 0 calc(var(--space-6) * -1);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+}
+
+.settings-footer .btn {
+  flex: 1;
+  max-width: 160px;
+}
+
+.settings-footer .btn-primary {
+  flex: 1;
+}
+
+/* ==========================================================================
+   Username Modal Specific
+   ========================================================================== */
+#usernameModal .modal-content {
+  max-width: 400px;
+}
+
+#usernameModal .modal-body {
+  padding: var(--space-4) var(--space-6) var(--space-2);
+}
+
+#usernameModal .modal-footer {
+  padding: var(--space-3) var(--space-6);
+}
+
+#usernameModal .hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  margin-top: var(--space-1);
+}
+
+/* ==========================================================================
+   Confirmation Modal
+   ========================================================================== */
+.confirm-modal .modal-content {
+  max-width: 360px;
+}
+
+.confirm-modal .modal-body {
+  text-align: center;
+  padding: var(--space-6) var(--space-6) var(--space-4);
+}
+
+.confirm-modal .modal-title {
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  margin-bottom: var(--space-2);
+}
+
+.confirm-modal .modal-message {
+  font-size: var(--text-base);
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-normal);
+}
+
+.confirm-modal .modal-footer {
+  justify-content: center;
+}
+
+.confirm-modal .btn-danger {
+  min-width: 100px;
+}
+
+/* ==========================================================================
+   Modal Animations (Reduced Motion Safe)
+   ========================================================================== */
+@media (prefers-reduced-motion: no-preference) {
+  .modal {
+    transition: opacity var(--transition-normal);
+  }
+  
+  .modal-content {
+    transition: transform var(--transition-normal), opacity var(--transition-normal);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .modal-content {
+    transition: none !important;
+  }
+  
+  .modal-content {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  
+  .modal.active .modal-content,
+  .modal[aria-hidden="false"] .modal-content {
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   Mobile Modal Adjustments
+   ========================================================================== */
+@media (width <= 480px) {
+  .modal {
+    padding: var(--space-2);
+    align-items: flex-end;
+  }
+  
+  .modal-content {
+    max-width: 100%;
+    max-height: 90vh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    transform: translateY(100%);
+  }
+  
+  .modal.active .modal-content,
+  .modal[aria-hidden="false"] .modal-content {
+    transform: translateY(0);
+  }
+  
+  .modal-header {
+    padding: var(--space-4);
+  }
+  
+  .modal-body {
+    padding: var(--space-4);
+  }
+  
+  .modal-footer {
+    padding: var(--space-3) var(--space-4);
+    flex-direction: column-reverse;
+  }
+  
+  .modal-footer .btn {
+    width: 100%;
+    max-width: none;
+  }
+  
+  .settings-footer {
+    flex-direction: column;
+    margin-left: calc(var(--space-4) * -1);
+    margin-right: calc(var(--space-4) * -1);
+    padding: var(--space-3) var(--space-4);
+  }
+  
+  .settings-footer .btn {
+    max-width: none;
+  }
+}
+
+/* ==========================================================================
+   Print Styles
+   ========================================================================== */
+@media print {
+  .modal {
+    display: none !important;
+  }
+  
+  body.modal-open {
+    overflow: visible;
+  }
+}

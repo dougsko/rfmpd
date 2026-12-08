@@ -275,7 +275,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	result := map[string]interface{}{
 		"version":               s.Version,
 		"uptime_seconds":        stats["uptime_seconds"],
-		"connected_to_direwolf": s.daemon.IsConnected(),
+		"connected_to_kiss":     s.daemon.IsConnected(),
 		"node_callsign":         fullCallsign,
 		"stats":                 stats,
 	}
@@ -405,11 +405,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			merged.Node.Callsign = strings.ToUpper(strings.TrimSpace(incoming.Node.Callsign))
 		}
 		merged.Node.SSID = incoming.Node.SSID
-		if incoming.Network.DirewolfHost != "" {
-			merged.Network.DirewolfHost = incoming.Network.DirewolfHost
+		if incoming.Network.KISSHost != "" {
+			merged.Network.KISSHost = incoming.Network.KISSHost
 		}
-		if incoming.Network.DirewolfPort > 0 {
-			merged.Network.DirewolfPort = incoming.Network.DirewolfPort
+		if incoming.Network.KISSPort > 0 {
+			merged.Network.KISSPort = incoming.Network.KISSPort
 		}
 		merged.Network.OfflineMode = incoming.Network.OfflineMode
 		if incoming.Sync.SyncInterval > 0 {

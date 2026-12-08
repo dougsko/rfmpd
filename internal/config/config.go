@@ -28,8 +28,8 @@ type NodeConfig struct {
 }
 
 type NetworkConfig struct {
-	DirewolfHost      string `yaml:"direwolf_host" json:"direwolf_host"`
-	DirewolfPort      int    `yaml:"direwolf_port" json:"direwolf_port"`
+	KISSHost          string `yaml:"kiss_host" json:"kiss_host"`
+	KISSPort          int    `yaml:"kiss_port" json:"kiss_port"`
 	ReconnectInterval int    `yaml:"reconnect_interval" json:"reconnect_interval"`
 	OfflineMode       bool   `yaml:"offline_mode" json:"offline_mode"`
 }
@@ -74,8 +74,8 @@ func DefaultConfig() *Config {
 			SSID:     0,
 		},
 		Network: NetworkConfig{
-			DirewolfHost:      "127.0.0.1",
-			DirewolfPort:      8001,
+			KISSHost:          "127.0.0.1",
+			KISSPort:          8001,
 			ReconnectInterval: 5,
 			OfflineMode:       false,
 		},

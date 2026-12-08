@@ -12,8 +12,8 @@ node:
   callsign: "W1AW"
   ssid: 1
 network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: 8001
+  kiss_host: "127.0.0.1"
+  kiss_port: 8001
   offline_mode: true
 `
 	f, _ := os.CreateTemp("", "config-*.yaml")
@@ -76,8 +76,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Node.Callsign != "N0CALL" {
 		t.Errorf("expected N0CALL, got %s", cfg.Node.Callsign)
 	}
-	if cfg.Network.DirewolfPort != 8001 {
-		t.Errorf("expected port 8001, got %d", cfg.Network.DirewolfPort)
+	if cfg.Network.KISSPort != 8001 {
+		t.Errorf("expected port 8001, got %d", cfg.Network.KISSPort)
 	}
 	if cfg.API.Port != 8080 {
 		t.Errorf("expected api port 8080, got %d", cfg.API.Port)
@@ -179,7 +179,6 @@ storage:
 }
 
 func TestLoadConfig_SearchPath(t *testing.T) {
-	// Create a config.yaml in the working directory (first search path)
 	content := `
 node:
   callsign: "FOUND"
@@ -227,8 +226,8 @@ node:
   callsign: "KD2ABC"
   ssid: 3
 network:
-  direwolf_host: "192.168.1.1"
-  direwolf_port: 9001
+  kiss_host: "192.168.1.1"
+  kiss_port: 9001
   reconnect_interval: 10
   offline_mode: false
 protocol:
@@ -266,11 +265,11 @@ logging:
 	if cfg.Node.SSID != 3 {
 		t.Errorf("ssid: %d", cfg.Node.SSID)
 	}
-	if cfg.Network.DirewolfHost != "192.168.1.1" {
-		t.Errorf("host: %s", cfg.Network.DirewolfHost)
+	if cfg.Network.KISSHost != "192.168.1.1" {
+		t.Errorf("host: %s", cfg.Network.KISSHost)
 	}
-	if cfg.Network.DirewolfPort != 9001 {
-		t.Errorf("port: %d", cfg.Network.DirewolfPort)
+	if cfg.Network.KISSPort != 9001 {
+		t.Errorf("port: %d", cfg.Network.KISSPort)
 	}
 	if cfg.Protocol.FragmentThreshold != 150 {
 		t.Errorf("threshold: %d", cfg.Protocol.FragmentThreshold)

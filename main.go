@@ -29,7 +29,7 @@ func main() {
 	configPath := flag.String("c", "", "path to config file")
 	verbose := flag.Bool("v", false, "verbose logging")
 	showVersion := flag.Bool("version", false, "print version and exit")
-	sim := flag.Bool("sim", false, "connect to RF simulator broker instead of Direwolf")
+	sim := flag.Bool("sim", false, "connect to RF simulator broker (KISS TNC)")
 	simPort := flag.Int("sim-port", 8055, "RF simulator broker port")
 	flag.Parse()
 
@@ -45,8 +45,8 @@ func main() {
 	}
 
 	if *sim {
-		cfg.Network.DirewolfHost = "127.0.0.1"
-		cfg.Network.DirewolfPort = *simPort
+		cfg.Network.KISSHost = "127.0.0.1"
+		cfg.Network.KISSPort = *simPort
 		cfg.Network.OfflineMode = false
 	}
 

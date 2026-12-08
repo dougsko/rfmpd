@@ -1,0 +1,352 @@
+/* ==========================================================================
+   Buttons — Primary, Secondary, Ghost, Icon, States
+   ========================================================================== */
+
+/* ==========================================================================
+   Base Button
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: none;
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--transition-fast),
+              color var(--transition-fast),
+              box-shadow var(--transition-fast),
+              transform var(--transition-fast),
+              opacity var(--transition-fast);
+  white-space: nowrap;
+  text-decoration: none;
+  user-select: none;
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Focus styles */
+.btn:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+/* Active/pressed state */
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* ==========================================================================
+   Button Variants
+   ========================================================================== */
+
+/* Primary — Main actions */
+.btn-primary {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+.btn-primary:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-accent-light);
+}
+
+[data-theme="dark"] .btn-primary:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-accent-light);
+}
+
+/* Secondary — Alternative actions */
+.btn-secondary {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-border-default);
+}
+
+.btn-secondary:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-bg-tertiary);
+}
+
+/* Ghost — Subtle actions */
+.btn-ghost {
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+}
+
+.btn-ghost:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-bg-tertiary);
+}
+
+/* Danger — Destructive actions */
+.btn-danger {
+  background: var(--color-error);
+  color: var(--color-text-inverse);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #d91e2b;
+}
+
+.btn-danger:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-error-light);
+}
+
+/* Success — Positive actions */
+.btn-success {
+  background: var(--color-success);
+  color: var(--color-text-inverse);
+}
+
+.btn-success:hover:not(:disabled) {
+  background: #00a36f;
+}
+
+.btn-success:focus-visible {
+  box-shadow: 0 0 0 3px rgba(0, 186, 124, 0.3);
+}
+
+/* ==========================================================================
+   Button Sizes
+   ========================================================================== */
+.btn-sm {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  gap: var(--space-1);
+}
+
+.btn-lg {
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--text-base);
+  gap: var(--space-2);
+}
+
+/* ==========================================================================
+   Icon Buttons
+   ========================================================================== */
+.btn-icon {
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+.btn-icon-sm {
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+}
+
+.btn-icon-lg {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+}
+
+/* Circular icon buttons */
+.btn-circle {
+  border-radius: var(--radius-full);
+  aspect-ratio: 1;
+}
+
+.btn-circle-sm {
+  width: 32px;
+  height: 32px;
+}
+
+.btn-circle-md {
+  width: 40px;
+  height: 40px;
+}
+
+.btn-circle-lg {
+  width: 48px;
+  height: 48px;
+}
+
+/* ==========================================================================
+   Button Groups
+   ========================================================================== */
+.btn-group {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.btn-group .btn {
+  border-radius: var(--radius-md);
+}
+
+.btn-group .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.btn-group .btn:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.btn-group .btn:not(:first-child):not(:last-child) {
+  border-radius: 0;
+}
+
+/* ==========================================================================
+   Loading State
+   ========================================================================== */
+.btn-loading {
+  position: relative;
+  color: transparent !important;
+  pointer-events: none;
+}
+
+.btn-loading::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: var(--radius-full);
+  animation: spin 0.6s linear infinite;
+}
+
+.btn-primary.btn-loading::after,
+.btn-danger.btn-loading::after,
+.btn-success.btn-loading::after {
+  border-color: var(--color-text-inverse);
+  border-right-color: transparent;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ==========================================================================
+   Toggle Buttons
+   ========================================================================== */
+.btn-toggle {
+  position: relative;
+}
+
+.btn-toggle[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+.btn-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+.btn-toggle.btn-ghost[aria-pressed="true"] {
+  background: var(--color-accent-light);
+  color: var(--color-accent);
+}
+
+.btn-toggle.btn-ghost[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+/* ==========================================================================
+   Send Button (Composer specific)
+   ========================================================================== */
+.send-btn {
+  min-width: 100px;
+  padding: var(--space-2) var(--space-5);
+}
+
+/* ==========================================================================
+   Theme Toggle Button
+   ========================================================================== */
+.theme-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast),
+              border-color var(--transition-fast),
+              color var(--transition-fast);
+}
+
+.theme-toggle-btn:hover {
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-border-focus);
+}
+
+.theme-toggle-btn:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.theme-toggle-label {
+  flex: 1;
+  text-align: left;
+}
+
+.theme-toggle-value {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-normal);
+}
+
+.theme-toggle-icon {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  transition: transform var(--transition-normal);
+}
+
+[data-theme="dark"] .theme-toggle-icon {
+  transform: rotate(180deg);
+}
+
+/* ==========================================================================
+   Settings Buttons
+   ========================================================================== */
+.settings-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast),
+              border-color var(--transition-fast);
+}
+
+.settings-btn:hover {
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-border-focus);
+}
+
+.settings-btn:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}

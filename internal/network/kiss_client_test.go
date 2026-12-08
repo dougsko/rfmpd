@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func startMockDirewolf(t *testing.T) (net.Listener, int) {
+func startMockKISSTNC(t *testing.T) (net.Listener, int) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -19,22 +19,22 @@ func startMockDirewolf(t *testing.T) (net.Listener, int) {
 	return ln, port
 }
 
-func TestNewDirewolfClient(t *testing.T) {
+func TestNewKISSClient(t *testing.T) {
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", 8001, "N0CALL", 0, 5*time.Second, logger)
-	if dc.Host != "127.0.0.1" {
-		t.Errorf("host: %s", dc.Host)
+	kc := NewKISSClient("127.0.0.1", 8001, "N0CALL", 0, 5*time.Second, logger)
+	if kc.Host != "127.0.0.1" {
+		t.Errorf("host: %s", kc.Host)
 	}
-	if dc.Port != 8001 {
-		t.Errorf("port: %d", dc.Port)
+	if kc.Port != 8001 {
+		t.Errorf("port: %d", kc.Port)
 	}
-	if dc.IsConnected() {
+	if kc.IsConnected() {
 		t.Error("should not be connected initially")
 	}
 }
 
-func TestDirewolfClient_ConnectAndDisconnect(t *testing.T) {
-	ln, port := startMockDirewolf(t)
+func TestKISSClient_ConnectAndDisconnect(t *testing.T) {
+	ln, port := startMockKISSTNC(t)
 	defer ln.Close()
 
 	// Accept connections in background
@@ -44,7 +44,6 @@ func TestDirewolfClient_ConnectAndDisconnect(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		// Keep connection open until test ends
 		buf := make([]byte, 1024)
 		for {
 			_, err := conn.Read(buf)
@@ -55,27 +54,27 @@ func TestDirewolfClient_ConnectAndDisconnect(t *testing.T) {
 	}()
 
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
+	kc := NewKISSClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	err := dc.connect(ctx)
+	err := kc.connect(ctx)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	if !dc.IsConnected() {
+	if !kc.IsConnected() {
 		t.Error("expected connected after connect")
 	}
 
-	dc.close()
-	if dc.IsConnected() {
+	kc.close()
+	if kc.IsConnected() {
 		t.Error("expected disconnected after close")
 	}
 }
 
-func TestDirewolfClient_SendFrame(t *testing.T) {
-	ln, port := startMockDirewolf(t)
+func TestKISSClient_SendFrame(t *testing.T) {
+	ln, port := startMockKISSTNC(t)
 	defer ln.Close()
 
 	var received []byte
@@ -94,13 +93,13 @@ func TestDirewolfClient_SendFrame(t *testing.T) {
 	}()
 
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
+	kc := NewKISSClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dc.connect(ctx)
-	err := dc.SendFrame([]byte("test payload"))
+	kc.connect(ctx)
+	err := kc.SendFrame([]byte("test payload"))
 	if err != nil {
 		t.Fatalf("SendFrame: %v", err)
 	}
@@ -113,18 +112,18 @@ func TestDirewolfClient_SendFrame(t *testing.T) {
 	mu.Unlock()
 }
 
-func TestDirewolfClient_SendFrame_NotConnected(t *testing.T) {
+func TestKISSClient_SendFrame_NotConnected(t *testing.T) {
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", 8001, "N0CALL", 0, 100*time.Millisecond, logger)
+	kc := NewKISSClient("127.0.0.1", 8001, "N0CALL", 0, 100*time.Millisecond, logger)
 
-	err := dc.SendFrame([]byte("test"))
+	err := kc.SendFrame([]byte("test"))
 	if err == nil {
 		t.Error("expected error when not connected")
 	}
 }
 
-func TestDirewolfClient_ReceiveFrame(t *testing.T) {
-	ln, port := startMockDirewolf(t)
+func TestKISSClient_ReceiveFrame(t *testing.T) {
+	ln, port := startMockKISSTNC(t)
 	defer ln.Close()
 
 	go func() {
@@ -134,23 +133,21 @@ func TestDirewolfClient_ReceiveFrame(t *testing.T) {
 		}
 		defer conn.Close()
 
-		// Send a KISS-wrapped AX.25 UI frame
 		frame, _ := CreateUIFrame("W1AW", "RFMP", []byte("hello from radio"))
 		ax25Bytes := frame.Encode()
 		kp := NewKISSProtocol(0)
 		kissBytes := kp.EncodeData(ax25Bytes)
 		conn.Write(kissBytes)
 
-		// Keep connection alive
 		time.Sleep(500 * time.Millisecond)
 	}()
 
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
+	kc := NewKISSClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
 
 	var receivedPayload []byte
 	var mu sync.Mutex
-	dc.OnFrame = func(data []byte) {
+	kc.OnFrame = func(data []byte) {
 		mu.Lock()
 		receivedPayload = data
 		mu.Unlock()
@@ -159,10 +156,9 @@ func TestDirewolfClient_ReceiveFrame(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	dc.connect(ctx)
+	kc.connect(ctx)
 
-	// Run receive loop briefly
-	go dc.receiveLoop(ctx)
+	go kc.receiveLoop(ctx)
 	time.Sleep(200 * time.Millisecond)
 	cancel()
 
@@ -173,33 +169,31 @@ func TestDirewolfClient_ReceiveFrame(t *testing.T) {
 	}
 }
 
-func TestDirewolfClient_Run_ConnectFailure(t *testing.T) {
+func TestKISSClient_Run_ConnectFailure(t *testing.T) {
 	logger := slog.Default()
-	// Port that nobody is listening on
-	dc := NewDirewolfClient("127.0.0.1", 19999, "N0CALL", 0, 50*time.Millisecond, logger)
+	kc := NewKISSClient("127.0.0.1", 19999, "N0CALL", 0, 50*time.Millisecond, logger)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	dc.Run(ctx)
-	// Should return without panic after context expires
+	kc.Run(ctx)
 }
 
-func TestDirewolfClient_FullCallsign(t *testing.T) {
+func TestKISSClient_FullCallsign(t *testing.T) {
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", 8001, "W1AW", 5, 5*time.Second, logger)
-	if dc.fullCallsign() != "W1AW-5" {
-		t.Errorf("expected W1AW-5, got %s", dc.fullCallsign())
+	kc := NewKISSClient("127.0.0.1", 8001, "W1AW", 5, 5*time.Second, logger)
+	if kc.fullCallsign() != "W1AW-5" {
+		t.Errorf("expected W1AW-5, got %s", kc.fullCallsign())
 	}
 
-	dc2 := NewDirewolfClient("127.0.0.1", 8001, "N0CALL", 0, 5*time.Second, logger)
-	if dc2.fullCallsign() != "N0CALL" {
-		t.Errorf("expected N0CALL, got %s", dc2.fullCallsign())
+	kc2 := NewKISSClient("127.0.0.1", 8001, "N0CALL", 0, 5*time.Second, logger)
+	if kc2.fullCallsign() != "N0CALL" {
+		t.Errorf("expected N0CALL, got %s", kc2.fullCallsign())
 	}
 }
 
-func TestDirewolfClient_Run_ConnectThenCancel(t *testing.T) {
-	ln, port := startMockDirewolf(t)
+func TestKISSClient_Run_ConnectThenCancel(t *testing.T) {
+	ln, port := startMockKISSTNC(t)
 	defer ln.Close()
 
 	go func() {
@@ -211,10 +205,10 @@ func TestDirewolfClient_Run_ConnectThenCancel(t *testing.T) {
 	}()
 
 	logger := slog.Default()
-	dc := NewDirewolfClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
+	kc := NewKISSClient("127.0.0.1", port, "N0CALL", 0, 100*time.Millisecond, logger)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 
-	dc.Run(ctx)
+	kc.Run(ctx)
 }

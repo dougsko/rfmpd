@@ -1,0 +1,36 @@
+{
+  "name": "rfmp-web",
+  "version": "1.0.0",
+  "description": "RFMP Web UI - React-like frontend for RF Microblog Protocol daemon",
+  "private": true,
+  "scripts": {
+    "dev": "postcss static/css/style.css -o static/css/style.built.css --watch --verbose",
+    "build": "postcss static/css/style.css -o static/css/style.built.css --env production",
+    "lint": "stylelint \"static/css/**/*.css\" --custom-syntax postcss-scss",
+    "lint:fix": "stylelint \"static/css/**/*.css\" --custom-syntax postcss-scss --fix",
+    "test:visual": "echo 'Visual regression tests not configured yet'"
+  },
+  "devDependencies": {
+    "autoprefixer": "^10.4.19",
+    "cssnano": "^7.0.2",
+    "postcss": "^8.4.38",
+    "postcss-cli": "^11.0.0",
+    "postcss-custom-media": "^11.0.1",
+    "postcss-custom-properties": "^14.0.1",
+    "postcss-import": "^16.1.0",
+    "postcss-nested": "^6.1.0",
+    "postcss-scss": "^4.0.9",
+    "stylelint": "^16.6.1",
+    "stylelint-config-recommended": "^14.0.0",
+    "stylelint-config-standard": "^36.0.0"
+  },
+  "browserslist": [
+    "last 2 Chrome versions",
+    "last 2 Firefox versions",
+    "last 2 Safari versions",
+    "last 2 Edge versions"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

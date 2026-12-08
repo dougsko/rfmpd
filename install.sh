@@ -1,9 +1,10 @@
 #!/bin/bash
-# rfmpd Installation Script (Separated Architecture)
+# rfmpd Installation Script
 # Usage: curl -fsSL https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #    or: wget -qO- https://raw.githubusercontent.com/dougsko/rfmpd/main/install.sh | bash
 #
-# Installs rfmpd binary directly and manages Direwolf as a separate host process.
+# Installs rfmpd binary. You must run a KISS TNC (Direwolf, modem73, soundmodem, kissattach, etc.)
+# separately and configure rfmpd to connect to it via the kiss_host/kiss_port settings.
 # No containers, no packages - just a single binary.
 
 set -euo pipefail
@@ -29,7 +30,7 @@ ask() {
   eval "$var=\"\$reply\""
 }
 
-# ---------- detect OS & package manager ----------
+# ---------- detect OS ----------
 detect_os() {
   if [[ -f /etc/os-release ]]; then
     . /etc/os-release
@@ -42,39 +43,6 @@ detect_os() {
     OS_NAME="Unknown"
   fi
   log_info "Detected OS: $OS_NAME ($OS_ID $OS_VERSION)"
-}
-
-detect_package_manager() {
-  if command -v apt-get >/dev/null 2>&1; then
-    PKG_MGR="apt"
-    PKG_INSTALL="apt-get update && apt-get install -y"
-    PKG_DIREWOLF="direwolf"
-  elif command -v apk >/dev/null 2>&1; then
-    PKG_MGR="apk"
-    PKG_INSTALL="apk add"
-    PKG_DIREWOLF="direwolf"
-  elif command -v dnf >/dev/null 2>&1; then
-    PKG_MGR="dnf"
-    PKG_INSTALL="dnf install -y"
-    PKG_DIREWOLF="direwolf"
-  elif command -v yum >/dev/null 2>&1; then
-    PKG_MGR="yum"
-    PKG_INSTALL="yum install -y"
-    PKG_DIREWOLF="direwolf"
-  elif command -v pacman >/dev/null 2>&1; then
-    PKG_MGR="pacman"
-    PKG_INSTALL="pacman -S --noconfirm"
-    PKG_DIREWOLF="direwolf"
-  else
-    PKG_MGR="unknown"
-    PKG_INSTALL=""
-    PKG_DIREWOLF="direwolf"
-  fi
-  if [[ "$PKG_MGR" != "unknown" ]]; then
-    log_info "Package manager: $PKG_MGR"
-  else
-    log_warn "Could not detect package manager. You'll need to install Direwolf manually."
-  fi
 }
 
 # ---------- mode & paths ----------
@@ -98,11 +66,6 @@ if [[ "$IS_ROOT" == "true" ]]; then
   SYSTEMD_USER_DIR=""  # not used for system services
   RFMPD_USER="rfmpd"
 fi
-
-# ---------- state ----------
-AUDIO_CARD=""
-AUDIO_DEVICE=""
-PKG_MGR=""
 
 # ---------- download from GitHub Releases ----------
 download_github_release() {
@@ -159,150 +122,6 @@ require_go() {
   return 0
 }
 
-detect_audio() {
-  if ! command -v arecord >/dev/null 2>&1; then
-    log_warn "arecord not found (alsa-utils); skipping audio detection."
-    return 1
-  fi
-  local out
-  out=$(arecord -l 2>/dev/null | grep -E '^card [0-9]+:' || true)
-  [[ -z "$out" ]] && { log_warn "arecord reported no capture devices."; return 1; }
-  echo
-  log_info "Audio capture devices:"
-  echo "$out" | nl -ba
-  echo
-  local n choice
-  n=$(echo "$out" | grep -cE '^card [0-9]+:')
-  ask "Select device (1-$n) or Enter to skip: " choice ""
-  [[ -z "$choice" ]] && { log_info "Skipping audio selection."; return 1; }
-  if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= n )); then
-    local line card dev
-    line=$(echo "$out" | grep -E '^card [0-9]+:' | sed -n "${choice}p")
-    card=$(echo "$line" | sed -n 's/.*card \([0-9]\+\):.*/\1/p')
-    dev=$(echo "$line" | sed -n 's/.*device \([0-9]\+\):.*/\1/p')
-    if [[ -n "$card" && -n "$dev" ]]; then
-      AUDIO_CARD="$card"; AUDIO_DEVICE="$dev"
-      log_success "Selected audio: card $AUDIO_CARD, device $AUDIO_DEVICE"
-      return 0
-    fi
-  fi
-  log_error "Invalid selection."; return 1
-}
-
-check_direwolf() {
-  if command -v direwolf >/dev/null 2>&1; then
-    log_success "Direwolf found: $(direwolf -v 2>&1 | head -1)"
-    return 0
-  fi
-  log_warn "Direwolf not found in PATH."
-  return 1
-}
-
-prompt_direwolf_install() {
-  check_direwolf && return 0
-  echo
-  log_info "Direwolf is required for radio operation."
-  if [[ "$PKG_MGR" != "unknown" ]]; then
-    ask "Install Direwolf now via $PKG_MGR? (Y/n): " yn "Y"
-    if [[ "$yn" =~ ^[Yy]$ ]]; then
-      log_info "Installing Direwolf..."
-      if [[ "$IS_ROOT" == "true" ]]; then
-        eval "$PKG_INSTALL $PKG_DIREWOLF"
-      else
-        eval "sudo $PKG_INSTALL $PKG_DIREWOLF"
-      fi
-      if check_direwolf; then
-        log_success "Direwolf installed successfully."
-        return 0
-      else
-        log_error "Direwolf installation failed."
-        return 1
-      fi
-    fi
-  else
-    log_info "Please install Direwolf manually (e.g., 'apt install direwolf' or 'apk add direwolf')."
-  fi
-  return 1
-}
-
-# ---------- device groups ----------
-# Adds the invoking (or target) user to the groups needed to access serial
-# ports (dialout/tty) and audio devices (audio), so Direwolf can open
-# /dev/ttyACM0 for PTT and ALSA capture cards without "Permission denied".
-# Prints a warning if group membership changed and the user must re-login.
-ensure_device_groups() {
-  local target_user="${1:-$USER}"
-  local groups=()
-
-  # Serial ports for PTT/Hamlib/wfview (ttyACM, ttyUSB, ...)
-  if ls /dev/ttyACM* /dev/ttyUSB* >/dev/null 2>&1; then
-    groups+=(dialout tty)
-  fi
-  # Audio capture for the modem (arecord)
-  if command -v arecord >/dev/null 2>&1; then
-    groups+=(audio)
-  fi
-
-  [[ ${#groups[@]} -eq 0 ]] && return 0
-
-  local missing=()
-  local g
-  for g in "${groups[@]}"; do
-    getent group "$g" >/dev/null 2>&1 || continue
-    if id -nG "$target_user" 2>/dev/null | tr ' ' '\n' | grep -qx "$g"; then
-      :
-    else
-      missing+=("$g")
-    fi
-  done
-
-  [[ ${#missing[@]} -eq 0 ]] && { log_info "User '$target_user' is already in all required device groups."; return 0; }
-
-  log_info "User '$target_user' needs to be added to: ${missing[*]}"
-  if [[ "$IS_ROOT" == "true" ]]; then
-    for g in "${missing[@]}"; do
-      usermod -a -G "$g" "$target_user" 2>/dev/null || true
-    done
-    log_success "Added '$target_user' to groups: ${missing[*]}"
-    log_warn "Log out and back in (or run 'newgrp ${missing[0]}') for group changes to take effect."
-  elif command -v sudo >/dev/null 2>&1; then
-    ask "Add '$target_user' to ${missing[*]} via sudo? (Y/n): " yn "Y"
-    if [[ "$yn" =~ ^[Yy]$ ]]; then
-      for g in "${missing[@]}"; do
-        sudo usermod -a -G "$g" "$target_user" 2>/dev/null || true
-      done
-      log_success "Added '$target_user' to groups: ${missing[*]}"
-      log_warn "Log out and back in (or run 'newgrp ${missing[0]}') for group changes to take effect."
-    else
-      log_warn "Skipped. Direwolf may fail to open serial/audio devices (Permission denied)."
-    fi
-  else
-    log_warn "Cannot modify groups without sudo. Ask your admin to run:"
-    log_warn "  sudo usermod -a -G ${missing[*]} $target_user"
-    log_warn "Then log out and back in for the change to take effect."
-  fi
-}
-
-ensure_user() {
-  if [[ "$IS_ROOT" != "true" ]]; then
-    log_info "Running as non-root user '$USER'. rfmpd will run as this user."
-    ensure_device_groups "$USER"
-    return
-  fi
-  if id "$RFMPD_USER" >/dev/null 2>&1; then
-    log_info "User '$RFMPD_USER' exists."
-  else
-    log_info "Creating system user '$RFMPD_USER'..."
-    useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$RFMPD_USER" 2>/dev/null \
-      || useradd --system --home-dir "$DATA_DIR" "$RFMPD_USER"
-    log_success "Created user '$RFMPD_USER'."
-  fi
-  for g in audio dialout tty plugdev; do
-    getent group "$g" >/dev/null 2>&1 && usermod -a -G "$g" "$RFMPD_USER" 2>/dev/null || true
-  done
-  log_info "Ensured user '$RFMPD_USER' is in audio, dialout, tty, plugdev groups."
-}
-
 create_dirs() {
   mkdir -p "$BIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$LOG_DIR"
   if [[ "$IS_ROOT" != "true" ]]; then
@@ -351,8 +170,8 @@ node:
   ssid: 0
 
 network:
-  direwolf_host: "127.0.0.1"
-  direwolf_port: 8001
+  kiss_host: "127.0.0.1"
+  kiss_port: 8001
   reconnect_interval: 5
   offline_mode: false
 
@@ -366,8 +185,8 @@ timing:
 
 sync:
   sync_interval: 60
-  sync_interval_min: 30
-  sync_interval_max: 600
+  sync_interval_max: 120
+  full_sync_interval: 60
 
 storage:
   database_path: "$DATA_DIR/messages.db"
@@ -383,56 +202,11 @@ logging:
   file: "$LOG_DIR/rfmpd.log"
   max_size: 10485760
   backup_count: 5
-
-direwolf:
-  config_path: ""
-  restart_on_config_change: true
 EOF
   if [[ "$IS_ROOT" == "true" ]]; then
     chown "$RFMPD_USER:$RFMPD_USER" "$cfg" 2>/dev/null || true
   fi
   log_success "Wrote $cfg"
-}
-
-find_or_create_direwolf_config() {
-  local candidates=(
-    "$HOME/direwolf-7300.conf"
-    "$HOME/direwolf.conf"
-    "$HOME/.config/direwolf.conf"
-    "$HOME/config/direwolf.conf"
-    "$HOME/config/direwolf/direwolf.conf"
-  )
-  local c
-  for c in "${candidates[@]}"; do
-    [[ -f "$c" ]] && { log_info "Using direwolf config: $c"; echo "$c"; return 0; }
-  done
-  local target="$HOME/direwolf.conf"
-  cat > "$target" <<'EOF'
-# Direwolf configuration (generated by install.sh) -- edit for your radio.
-
-# Sound card (ALSA). Example: ADEVICE=plughw:2,0
-# ADEVICE=plughw:2,0
-
-# KISS TCP server (rfmpd connects here).
-KISSPORT=8001
-
-# Modem baud rate.
-MODEM=1200
-
-# Callsign.
-MYCALL=N0CALL
-
-# PTT via Hamlib/wfview on localhost:4533.
-# PTT=...
-
-# Forward error correction.
-FX25TX
-EOF
-  if [[ -n "$AUDIO_CARD" && -n "$AUDIO_DEVICE" ]]; then
-    sed -i "s|^# ADEVICE=plughw:2,0|ADEVICE=plughw:$AUDIO_CARD,$AUDIO_DEVICE|" "$target"
-  fi
-  log_success "Created direwolf config: $target"
-  echo "$target"
 }
 
 install_systemd_service() {
@@ -508,11 +282,9 @@ main() {
   echo
   echo "=============================================================="
   echo "           RFMP Daemon (rfmpd) Installation"
-  echo "         (Separated Architecture - No Containers)"
   echo "=============================================================="
   echo
   detect_os
-  detect_package_manager
   echo
   if [[ "$IS_ROOT" == "true" ]]; then
     log_info "Mode: system (root)."
@@ -520,35 +292,23 @@ main() {
     log_info "Mode: user-local (as '$USER')."
   fi
 
-  # 1. Check/install Direwolf
-  log_info "Step 1/6: Checking for Direwolf..."
-  prompt_direwolf_install || true
-  echo
-
-  # 2. Audio device
-  log_info "Step 2/6: Audio device detection..."
-  detect_audio || true
-  echo
-
-  # 3. User & directories
-  log_info "Step 3/6: Setting up user and directories..."
-  ensure_user
+  # 1. User & directories
+  log_info "Step 1/3: Setting up user and directories..."
   create_dirs
   echo
 
-  # 4. Install rfmpd binary
-  log_info "Step 4/6: Installing rfmpd binary..."
+  # 2. Install rfmpd binary
+  log_info "Step 2/3: Installing rfmpd binary..."
   install_rfmpd_binary
   echo
 
-  # 5. Write config
-  log_info "Step 5/6: Writing configuration..."
+  # 3. Write config
+  log_info "Step 3/3: Writing configuration..."
   write_rfmpd_config
-  find_or_create_direwolf_config
   echo
 
-  # 6. Install systemd service (optional)
-  log_info "Step 6/6: Systemd service (optional)..."
+  # 4. Install systemd service (optional)
+  log_info "Step 4/4: Systemd service (optional)..."
   install_systemd_service
   echo
 
@@ -557,8 +317,9 @@ main() {
   echo "============================================================"
   echo
   log_info "Next steps:"
-  echo "  1. Edit config:        $CONFIG_DIR/config.yaml  (set node.callsign)"
-  echo "  2. Edit direwolf.conf: the path printed above (set ADEVICE, MYCALL, PTT)"
+  echo "  1. Edit config:   $CONFIG_DIR/config.yaml  (set node.callsign, network.kiss_host, network.kiss_port)"
+  echo "  2. Start your KISS TNC (Direwolf, modem73, soundmodem, kissattach, etc.)"
+  echo "     Configure it to listen on TCP port 8001 (or set kiss_port in config)"
   echo "  3. Start rfmpd:"
   if [[ "$IS_ROOT" == "true" ]]; then
     echo "       systemctl start rfmpd"
@@ -566,10 +327,9 @@ main() {
     echo "       systemctl --user start rfmpd"
     echo "       # or run manually: $BIN_DIR/rfmpd -c $CONFIG_DIR/config.yaml"
   fi
-  echo "  4. Open http://localhost:8080 and use Settings -> Direwolf to"
-  echo "     start/stop/restart Direwolf, edit its config, and watch logs (SSE)."
+  echo "  4. Open http://localhost:8080"
   echo
-  log_info "Direwolf is managed by rfmpd as a separate host process."
+  log_info "rfmpd connects to your KISS TNC over TCP. The TNC must be running separately."
   echo
 }
 

@@ -30,7 +30,7 @@ type Daemon struct {
 	Config       *config.Config
 	ConfigPath   string
 	DB           *storage.Database
-	Direwolf     *network.DirewolfClient
+	KISS         *network.KISSClient
 	Timing       *gosync.Timing
 	Fragmenter   *protocol.Fragmenter
 	Logger       *slog.Logger
@@ -61,9 +61,9 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
-	direwolf := network.NewDirewolfClient(
-		cfg.Network.DirewolfHost,
-		cfg.Network.DirewolfPort,
+	kiss := network.NewKISSClient(
+		cfg.Network.KISSHost,
+		cfg.Network.KISSPort,
 		cfg.Node.Callsign,
 		cfg.Node.SSID,
 		time.Duration(cfg.Network.ReconnectInterval)*time.Second,
@@ -88,7 +88,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	d := &Daemon{
 		Config:           cfg,
 		DB:               db,
-		Direwolf:         direwolf,
+		KISS:             kiss,
 		Timing:           timing,
 		Fragmenter:       fragmenter,
 		Logger:           logger,
@@ -103,7 +103,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		fullSyncInterval: fullSyncInterval,
 	}
 
-	direwolf.OnFrame = d.handleReceivedFrame
+	kiss.OnFrame = d.handleReceivedFrame
 	return d, nil
 }
 
@@ -119,7 +119,7 @@ func (d *Daemon) NotifyTransmission(frameType, frameData string, delaySeconds fl
 }
 func (d *Daemon) Run(ctx context.Context) error {
 	if !d.Config.Network.OfflineMode {
-		go d.Direwolf.Run(ctx)
+		go d.KISS.Run(ctx)
 	}
 
 	go d.transmissionLoop(ctx)
@@ -603,7 +603,7 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 			}
 			encoded = wrapped
 		}
-		if err := d.Direwolf.SendFrame(encoded); err != nil {
+		if err := d.KISS.SendFrame(encoded); err != nil {
 			d.DB.MarkTransmissionFailed(id, 3)
 			time.Sleep(1 * time.Second)
 			continue
@@ -960,8 +960,8 @@ func (d *Daemon) GetConfig() (string, int, string) {
 func (d *Daemon) SetCallsign(callsign string, ssid int) error {
 	d.Config.Node.Callsign = strings.ToUpper(callsign)
 	d.Config.Node.SSID = ssid
-	d.Direwolf.Callsign = d.Config.Node.Callsign
-	d.Direwolf.SSID = ssid
+	d.KISS.Callsign = d.Config.Node.Callsign
+	d.KISS.SSID = ssid
 
 	savePath := d.ConfigPath
 	if savePath == "" {
@@ -1018,13 +1018,13 @@ func (d *Daemon) SaveConfig(cfg *config.Config) error {
 	// behavior reflect it immediately, even when no systemd restart happens
 	// (e.g. running the binary directly instead of as a service).
 	*d.Config = *cfg
-	d.Direwolf.Callsign = d.Config.Node.Callsign
-	d.Direwolf.SSID = d.Config.Node.SSID
+	d.KISS.Callsign = d.Config.Node.Callsign
+	d.KISS.SSID = d.Config.Node.SSID
 	return nil
 }
 
 func (d *Daemon) IsConnected() bool {
-	return d.Direwolf.IsConnected()
+	return d.KISS.IsConnected()
 }
 
 // GetLatestRelease calls the GitHub API to get information about the latest release.
