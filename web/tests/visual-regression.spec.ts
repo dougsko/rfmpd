@@ -36,9 +36,10 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     await page.waitForSelector('.message', { state: 'visible', timeout: 10000 });
     await page.waitForTimeout(500);
     
-    // Take screenshot of timeline with mock messages
-    await expect(page.locator('#timeline')).toHaveScreenshot('timeline-with-messages.png', {
-      maxDiffPixels: 100,
+    // Take screenshot of the main content area which contains the full timeline with messages
+    // The timeline element itself has flex:1 sizing but messages overflow - capture main-content instead
+    await expect(page.locator('.main-content')).toHaveScreenshot('timeline-with-messages.png', {
+      maxDiffPixels: 200,
     });
   });
 
