@@ -874,15 +874,24 @@ func (d *Daemon) SendMessage(channel, body string, replyTo *string, author *stri
 	msgIDHex := protocol.IDToHex(msgID)
 	ts := protocol.FormatTimestamp(now)
 
+	var authorVal string
+	if author != nil {
+		authorVal = *author
+	}
+	var replyToVal string
+	if replyTo != nil {
+		replyToVal = *replyTo
+	}
+
 	msgData := map[string]interface{}{
-		"id":        msgIDHex,
-		"from_node": fromNode,
-		"author":    author,
-		"timestamp": ts,
-		"channel":   channel,
-		"reply_to":  replyTo,
-		"body":      body,
-		"raw_frame": "",
+		"id":            msgIDHex,
+		"from_node":     fromNode,
+		"author":        authorVal,
+		"timestamp":     ts,
+		"channel":       channel,
+		"reply_to":      replyToVal,
+		"body":          body,
+		"raw_frame":     "",
 	}
 
 	_, seq, err := d.DB.SaveMessageWithSeq(msgData, fromNode)
