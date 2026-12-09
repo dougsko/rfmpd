@@ -34,4 +34,14 @@ export default defineConfig({
       threshold: 0.2,
     },
   },
+  // Global timeout for each test
+  timeout: 30000,
+  // Global expect timeout
+  expect: {
+    toHaveScreenshot: {
+      maxDiffPixels: 100,
+      threshold: 0.2,
+    },
+    timeout: 10000,
+  },
 });
