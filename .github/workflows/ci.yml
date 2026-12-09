@@ -90,7 +90,8 @@ jobs:
   release:
     name: Create Release
     needs: [go-tests, css-lint, playwright-tests]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    # Only run on tag push AND only if all needed jobs succeeded
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && success()
     runs-on: ubuntu-latest
     permissions:
       contents: write
