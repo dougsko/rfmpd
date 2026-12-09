@@ -1250,6 +1250,10 @@ function cancelReply() {
     app.elements.replyToBox.classList.add('hidden');
 }
 
+// Expose for testing
+window.replyToMessage = replyToMessage;
+window.cancelReply = cancelReply;
+
 // Sidebar toggle
 function toggleSidebar() {
     const isOpen = app.elements.sidebar.classList.toggle('open');
