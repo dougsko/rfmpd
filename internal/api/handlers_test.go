@@ -1056,9 +1056,28 @@ func TestWebSocket_Stream(t *testing.T) {
 	}
 	defer conn.Close()
 
+	// Dial returns once the handshake completes, but the server handler
+	// appends the conn to wsClients right after Upgrade — poll for that
+	// registration so BroadcastMessage doesn't race ahead of it and drop
+	// the message (which would block ReadJSON forever).
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.wsMu.Lock()
+		n := len(s.wsClients)
+		s.wsMu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server never registered websocket client (clients=%d)", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
 	// Broadcast a message
 	s.BroadcastMessage(map[string]interface{}{"id": "test", "body": "hello"})
 
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	// Read the broadcast
 	var msg map[string]interface{}
 	if err := conn.ReadJSON(&msg); err != nil {
