@@ -30,14 +30,12 @@ jobs:
   css-lint:
     name: CSS Lint & Build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
 
       - name: Verify checkout
         run: ls -la web/
+        working-directory: ${{ github.workspace }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -46,24 +44,25 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        working-directory: web
 
       - name: Lint CSS
         run: npm run lint
+        working-directory: web
 
       - name: Build CSS
         run: npm run build
+        working-directory: web
 
   playwright-tests:
     name: Playwright Tests (Mocked API)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
 
       - name: Verify checkout
         run: ls -la web/
+        working-directory: ${{ github.workspace }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -72,15 +71,19 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        working-directory: web
 
       - name: Build CSS
         run: npm run build
+        working-directory: web
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
+        working-directory: web
 
       - name: Run Playwright tests
         run: npm run test
+        working-directory: web
 
       - name: Upload test artifacts
         if: always()
