@@ -31,6 +31,9 @@ test.describe('Visual Regression Tests (Mocked)', () => {
   test('timeline with existing messages', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.waitForSelector('#timeline', { state: 'visible' });
+    
+    // Wait for messages to actually load and render (mock API returns 2 messages)
+    await page.waitForSelector('.message', { state: 'visible', timeout: 10000 });
     await page.waitForTimeout(500);
     
     // Take screenshot of timeline with mock messages
