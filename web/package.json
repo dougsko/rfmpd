@@ -9,7 +9,6 @@
     "lint": "stylelint \"static/css/**/*.css\" --custom-syntax postcss-scss",
     "lint:fix": "stylelint \"static/css/**/*.css\" --custom-syntax postcss-scss --fix",
     "test": "playwright test tests/message-post.spec.ts tests/accessibility.spec.ts",
-    "test:visual": "playwright test tests/visual.spec.ts",
     "test:visual-regression": "playwright test tests/visual-regression.spec.ts",
     "test:accessibility": "CI=true playwright test tests/accessibility.spec.ts",
     "test:message-post": "CI=true playwright test tests/message-post.spec.ts",
