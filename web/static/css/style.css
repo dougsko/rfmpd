@@ -947,6 +947,9 @@ body {
     margin: 0;
 }
 .settings-modal-content .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     flex-shrink: 0;
 }
 
@@ -955,12 +958,6 @@ body {
     margin-top: var(--spacing-md);
     padding-top: var(--spacing-md);
     border-top: 1px solid var(--border-color);
-}
-
-.settings-modal-content .modal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
 }
 
 .close-settings {
