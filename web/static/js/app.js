@@ -841,10 +841,10 @@ async function updateStats() {
             app.elements.totalMessages.textContent = status.stats.message_count || 0;
             app.elements.activeNodes.textContent = status.stats.active_nodes || 0;
         }
-        // Update radio (Direwolf) status from API
-        if (typeof status.connected_to_direwolf === 'boolean') {
-            app.state.radioConnected = status.connected_to_direwolf;
-            updateRadioStatus(status.connected_to_direwolf);
+        // Update radio (KISS TNC) status from API
+        if (typeof status.connected_to_kiss === 'boolean') {
+            app.state.radioConnected = status.connected_to_kiss;
+            updateRadioStatus(status.connected_to_kiss);
         }
     } catch (error) {
         console.error('Failed to update stats:', error);
