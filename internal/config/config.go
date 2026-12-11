@@ -113,6 +113,12 @@ func DefaultConfig() *Config {
 // default locations: ./config.yaml, ~/.config/rfmpd/config.yaml, /etc/rfmpd/config.yaml.
 // If no config file is found, returns defaults.
 func Load(path string) (*Config, error) {
+	return LoadWithSearchPaths(path, true)
+}
+
+// LoadWithSearchPaths loads configuration with optional search path behavior.
+// If searchPaths is false and path is empty, returns defaults without searching.
+func LoadWithSearchPaths(path string, searchPaths bool) (*Config, error) {
 	cfg := DefaultConfig()
 
 	if path != "" {
@@ -124,13 +130,13 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 		cfg.LoadedFrom = path
-	} else {
-		searchPaths := []string{
+	} else if searchPaths {
+		paths := []string{
 			"config.yaml",
 			ExpandPath("~/.config/rfmpd/config.yaml"),
 			"/etc/rfmpd/config.yaml",
 		}
-		for _, p := range searchPaths {
+		for _, p := range paths {
 			data, err := os.ReadFile(p)
 			if err != nil {
 				continue

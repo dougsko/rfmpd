@@ -40,8 +40,9 @@
                                id="usernameInput"
                                placeholder="Nickname (this session)"
                                autocomplete="off"
-                               style="width:100%;">
-                        <small class="hint">Any nickname for this session (transient)</small>
+                               style="width:100%;"
+                               aria-describedby="usernameHint">
+                        <small class="hint" id="usernameHint">Any nickname for this session (transient)</small>
                     </div>
                 </div>
             </div>
@@ -56,18 +57,18 @@
     <!-- Main App Container -->
     <div id="app" class="app-container hidden">
         <!-- Mobile Header -->
-        <header class="mobile-header">
+        <header class="mobile-header" role="banner">
             <div class="header-content">
-                <button class="menu-btn" id="menuBtn"><svg class="icon"><use href="#icon-menu"/></svg></button>
+                <button class="menu-btn" id="menuBtn" aria-label="Open navigation menu"><svg class="icon"><use href="#icon-menu"/></svg></button>
                 <h1 class="app-title"><img src="/static/images/favicon.svg" class="app-logo" alt="">RFMP</h1>
             </div>
         </header>
 
         <!-- Sidebar (Desktop) / Drawer (Mobile) -->
-        <nav class="sidebar" id="sidebar">
+        <nav class="sidebar" id="sidebar" role="navigation">
             <div class="sidebar-header">
                 <h2><img src="/static/images/favicon.svg" class="app-logo" alt="">RFMP</h2>
-                <button class="close-sidebar" id="closeSidebar"><svg class="icon"><use href="#icon-x"/></svg></button>
+                <button class="close-sidebar" id="closeSidebar" aria-label="Close sidebar"><svg class="icon"><use href="#icon-x"/></svg></button>
             </div>
 
             <!-- User Info -->
@@ -75,7 +76,7 @@
                 <div class="user-avatar" id="userAvatar"></div>
                 <div class="user-details">
                     <div class="user-name" id="userName">Loading...</div>
-                    <div class="user-status">
+                    <div class="user-status" role="status">
                         <span class="status-indicator" id="connectionStatus"></span>
                         <span id="connectionText">Connecting...</span>
                         <span class="status-indicator" id="radioStatus" title="KISS TNC"></span>
@@ -124,7 +125,7 @@
 
             <!-- Footer -->
             <div class="sidebar-footer">
-                <button class="settings-btn sidebar-settings-btn" id="settingsBtn" title="Settings">
+                <button class="settings-btn sidebar-settings-btn" id="settingsBtn" title="Settings" aria-label="Open settings">
                     <svg class="icon"><use href="#icon-settings"/></svg>
                     <span>Settings</span>
                 </button>
@@ -132,7 +133,7 @@
         </nav>
 
         <!-- Main Content -->
-        <main class="main-content">
+        <main class="main-content" id="main-content" role="main">
             <!-- Channel Header -->
             <div class="channel-header">
                 <h2 class="channel-name">
@@ -152,12 +153,13 @@
                         id="messageInput"
                         placeholder="What's happening on the airwaves?"
                         maxlength="10000"
-                        rows="1"></textarea>
+                        rows="1"
+                        aria-describedby="charCount"></textarea>
                     <div class="compose-footer">
                         <div class="compose-stats">
-                            <span class="char-count idle" id="charCount">0/10000</span>
+                            <span class="char-count idle" id="charCount" aria-live="polite">0/10000</span>
                         </div>
-                        <button class="send-btn" id="sendBtn" disabled>
+                        <button class="send-btn" id="sendBtn" disabled aria-label="Send message">
                             <svg class="icon icon-sm"><use href="#icon-send"/></svg>
                             <span>Send</span>
                         </button>
@@ -166,7 +168,7 @@
             </div>
 
             <!-- Messages Timeline -->
-            <div class="timeline" id="timeline">
+            <div class="timeline" id="timeline" role="feed">
                 <div class="loading-spinner" id="loadingSpinner">
                     <p>Loading messages...</p>
                 </div>
@@ -208,7 +210,7 @@
     </div>
 
     <!-- Notification Toast -->
-    <div id="toast" class="toast"></div>
+    <div id="toastContainer" class="toast" aria-live="polite"></div>
 
     <!-- Sidebar Overlay for Mobile -->
     <div id="sidebarOverlay" class="sidebar-overlay"></div>

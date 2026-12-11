@@ -62,7 +62,8 @@ func TestLoadConfig_InvalidYAML(t *testing.T) {
 }
 
 func TestLoadConfig_EmptyPath(t *testing.T) {
-	cfg, err := Load("")
+	// Use LoadWithSearchPaths with searchPaths=false to get defaults without searching
+	cfg, err := LoadWithSearchPaths("", false)
 	if err != nil {
 		t.Fatal(err)
 	}

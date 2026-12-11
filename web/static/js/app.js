@@ -176,7 +176,7 @@ function initializeElements() {
         loadMoreBtn: document.getElementById('loadMoreBtn'),
 
         // Toast
-        toast: document.getElementById('toast'),
+        toast: document.getElementById('toastContainer'),
 
         // Settings
         settingsBtn: document.getElementById('settingsBtn'),
