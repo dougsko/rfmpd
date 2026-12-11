@@ -31,8 +31,8 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname) => {
             </div>
             <div class="settings-group">
                 <h3>Network</h3>
-                <label>KISS TNC Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
-                <label>KISS TNC Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
+                <label>KISS TNC Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.kiss_host || '')}"></label>
+                <label>KISS TNC Port<input type="number" id="cfg-dw-port" value="${network.kiss_port || 8001}"></label>
             </div>
             <div class="settings-group">
                 <h3>Sync</h3>
@@ -1488,8 +1488,8 @@ async function saveSettings() {
             ssid: parseInt(document.getElementById('cfg-ssid').value) || 0
         },
         network: {
-            direwolf_host: document.getElementById('cfg-dw-host').value.trim(),
-            direwolf_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001
+            kiss_host: document.getElementById('cfg-dw-host').value.trim(),
+            kiss_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001
         },
         sync: {
             sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
