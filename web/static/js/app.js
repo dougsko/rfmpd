@@ -668,16 +668,16 @@ function updateConnectionStatus(status) {
         case 'connected':
             app.state.connected = true;
             statusElement.classList.add('connected');
-            textElement.textContent = 'Connected';
+            textElement.textContent = 'WS';
             break;
         case 'connecting':
             app.state.connected = false;
             statusElement.classList.add('connecting');
-            textElement.textContent = 'Connecting...';
+            textElement.textContent = 'WS';
             break;
         default:
             app.state.connected = false;
-            textElement.textContent = 'Disconnected';
+            textElement.textContent = 'WS';
     }
 }
 
@@ -689,10 +689,10 @@ function updateRadioStatus(connected) {
     
     if (connected) {
         statusElement.classList.add('connected');
-        textElement.textContent = 'KISS TNC: Connected';
+        textElement.textContent = 'Modem';
     } else {
         statusElement.classList.remove('connected');
-        textElement.textContent = 'KISS TNC: Disconnected';
+        textElement.textContent = 'Modem';
     }
 }
 
@@ -841,10 +841,10 @@ async function updateStats() {
             app.elements.totalMessages.textContent = status.stats.message_count || 0;
             app.elements.activeNodes.textContent = status.stats.active_nodes || 0;
         }
-        // Update radio (Direwolf) status from API
-        if (typeof status.connected_to_direwolf === 'boolean') {
-            app.state.radioConnected = status.connected_to_direwolf;
-            updateRadioStatus(status.connected_to_direwolf);
+        // Update radio (KISS TNC) status from API
+        if (typeof status.connected_to_kiss === 'boolean') {
+            app.state.radioConnected = status.connected_to_kiss;
+            updateRadioStatus(status.connected_to_kiss);
         }
     } catch (error) {
         console.error('Failed to update stats:', error);
