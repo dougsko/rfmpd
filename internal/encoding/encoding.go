@@ -517,7 +517,7 @@ func (x *XorEncoder) Decode(data []byte) ([]byte, error) {
 var DefaultRegistry = func() *Registry {
 	r := NewRegistry()
 	_ = r.Register(&NullEncoder{})
-	_ = r.Register(NewGzipEncoder(gzip.DefaultCompression))
+	_ = r.Register(NewGzipEncoder(gzip.BestCompression))
 	_ = r.Register(NewDeflateEncoder())
 	_ = r.Register(NewXorEncoder(0xAA))
 	_ = r.Register(NewReverseEncoder())
