@@ -123,6 +123,57 @@
   --bp-md: 768px;
   --bp-lg: 1024px;
   --bp-xl: 1280px;
+
+  /* -----------------------------------------------------------------------
+     Legacy Token Aliases (for backward compatibility)
+     Maps old naming convention to new design tokens
+     ----------------------------------------------------------------------- */
+  
+  /* Color aliases */
+  --bg-primary: var(--color-bg-primary);
+  --bg-secondary: var(--color-bg-secondary);
+  --bg-tertiary: var(--color-bg-tertiary);
+  --text-primary: var(--color-text-primary);
+  --text-secondary: var(--color-text-secondary);
+  --text-tertiary: var(--color-text-tertiary);
+  --border-color: var(--color-border-subtle);
+  --accent-color: var(--color-accent);
+  --accent-hover: var(--color-accent-hover);
+  --danger-color: var(--color-error);
+  --success-color: var(--color-success);
+  --warning-color: var(--color-warning);
+  --text-muted: var(--color-text-tertiary);
+
+  /* Shadow aliases */
+  --shadow-sm: var(--shadow-2);
+  --shadow-md: var(--shadow-3);
+  --shadow-lg: var(--shadow-4);
+
+  /* Spacing aliases */
+  --spacing-xs: var(--space-1);
+  --spacing-sm: var(--space-2);
+  --spacing-md: var(--space-4);
+  --spacing-lg: var(--space-6);
+  --spacing-xl: var(--space-8);
+
+  /* Typography aliases */
+  --font-family: var(--font-sans);
+  --font-size-xs: var(--text-xs);
+  --font-size-sm: var(--text-sm);
+  --font-size-base: var(--text-base);
+  --font-size-lg: var(--text-lg);
+  --font-size-xl: var(--text-xl);
+
+  /* Layout aliases */
+  --sidebar-width: var(--sidebar-width);
+  --header-height: var(--header-height);
+  --max-content-width: var(--max-content-width);
+
+  /* Radius aliases */
+  --radius-md: var(--radius-md);
+
+  /* Transition aliases */
+  --transition-fast: var(--transition-fast);
 }
 
 /* ==========================================================================
@@ -159,6 +210,18 @@
   --shadow-3: 0 4px 6px rgba(0, 0, 0, 0.4), 0 2px 4px rgba(0, 0, 0, 0.3);
   --shadow-4: 0 10px 15px rgba(0, 0, 0, 0.4), 0 4px 6px rgba(0, 0, 0, 0.3);
   --shadow-5: 0 20px 25px rgba(0, 0, 0, 0.4), 0 10px 10px rgba(0, 0, 0, 0.3);
+
+  /* Legacy Token Aliases */
+  --bg-primary: var(--color-bg-primary);
+  --bg-secondary: var(--color-bg-secondary);
+  --bg-tertiary: var(--color-bg-tertiary);
+  --text-primary: var(--color-text-primary);
+  --text-secondary: var(--color-text-secondary);
+  --text-tertiary: var(--color-text-tertiary);
+  --border-color: var(--color-border-subtle);
+  --shadow-sm: var(--shadow-2);
+  --shadow-md: var(--shadow-3);
+  --shadow-lg: var(--shadow-4);
 }
 
 /* ==========================================================================
