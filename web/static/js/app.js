@@ -886,6 +886,13 @@ function createMessageElement(message) {
     // Parse timestamp
     const time = parseTimestamp(message.timestamp);
     const timeStr = formatTime(time);
+    const fullTimeStr = time.toLocaleString(undefined, {
+        year: time.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
 
     // Prefer server-provided author or display `from` (set by API/WS); fall back to node callsign
     const parsed = parseFromNode(message.from_node);
@@ -904,7 +911,7 @@ function createMessageElement(message) {
         <div class="message-header">
             <span class="message-author">${authorHtml}</span>
             ${callsignSpan}
-            <span class="message-time">${timeStr}</span>
+            <span class="message-time" title="${escapeHtml(fullTimeStr)}">${timeStr}</span>
         </div>
     `;
 
@@ -1311,8 +1318,8 @@ function parseTimestamp(ts) {
         return new Date(n);
     }
 
-    // Match YYYYMMDDTHHMMSS.fffZ (UTC with milliseconds)
-    const msRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/i;
+    // Match YYYYMMDDTHHMMSS.fffZ (UTC with milliseconds) — note the dot before fff
+    const msRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.(\d{3})Z$/i;
     const m = s.match(msRe);
     if (m) {
         const [, y, mo, d, hh, mm, ss, fff] = m;
