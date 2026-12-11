@@ -788,13 +788,13 @@ func msgRowToMap(msg *MessageRow) map[string]interface{} {
 		"channel":     msg.Channel,
 		"reply_to":    msg.ReplyTo,
 		"body":        msg.Body,
-		"received_at": time.Unix(msg.ReceivedAt, 0).Format(time.RFC3339),
+		"received_at": time.Unix(msg.ReceivedAt, 0).UTC().Format("20060102T150405.000Z"),
 	}
 	if msg.Seq != nil {
 		m["seq"] = *msg.Seq
 	}
 	if msg.TransmittedAt != nil {
-		m["transmitted_at"] = time.Unix(*msg.TransmittedAt, 0).Format(time.RFC3339)
+		m["transmitted_at"] = time.Unix(*msg.TransmittedAt, 0).UTC().Format("20060102T150405.000Z")
 	} else {
 		m["transmitted_at"] = nil
 	}

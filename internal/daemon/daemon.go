@@ -1247,12 +1247,12 @@ func (d *Daemon) serializeForClient(msg map[string]interface{}) map[string]inter
 	if ra, ok := msg["received_at"]; ok {
 		switch v := ra.(type) {
 		case int64:
-			result["received_at"] = time.Unix(v, 0).Format(time.RFC3339)
+			result["received_at"] = time.Unix(v, 0).UTC().Format("20060102T150405.000Z")
 		default:
-			result["received_at"] = time.Now().Format(time.RFC3339)
+			result["received_at"] = time.Now().UTC().Format("20060102T150405.000Z")
 		}
 	} else {
-		result["received_at"] = time.Now().Format(time.RFC3339)
+		result["received_at"] = time.Now().UTC().Format("20060102T150405.000Z")
 	}
 	result["transmitted_at"] = nil
 	return result
