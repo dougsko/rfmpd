@@ -3,6 +3,7 @@ name: CI/CD
 on:
   push:
     branches: [main, 'feature/**', 'feat/**', 'fix/**', 'hotfix/**', 'release/**']
+    tags: ['v*']
   pull_request:
     branches: [main, 'feature/**', 'feat/**', 'fix/**', 'hotfix/**', 'release/**']
 
