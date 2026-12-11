@@ -549,7 +549,7 @@ func TestRandomXorEncoderPolymorphic(t *testing.T) {
 	// key, collisions are possible, so require at least 10 distinct outputs
 	// out of 50 — a strong signal the output is non-deterministic.
 	if len(seen) < 10 {
-		t.Errorf("expected polymorphic (varied) output, got only %d distinct encodings", len(seen))
+		t.Errorf("expected varied output, got only %d distinct encodings", len(seen))
 	}
 }
 

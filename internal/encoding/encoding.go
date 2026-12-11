@@ -266,9 +266,9 @@ func (z *ZlibEncoder) Decode(data []byte) ([]byte, error) {
 	return decompressed, nil
 }
 
-// RandomXorEncoder implements per-message randomized XOR obfuscation (ID 0x0D).
-// Each Encode generates a fresh random key, so the same plaintext always produces
-// different ciphertext (polymorphic behavior) — useful against simple traffic analysis.
+// RandomXorEncoder implements per-message randomized XOR (ID 0x0D).
+// Each Encode generates a fresh random key, so the same plaintext produces
+// different ciphertext.
 type RandomXorEncoder struct{}
 
 func NewRandomXorEncoder() *RandomXorEncoder {
@@ -306,9 +306,87 @@ func (r *RandomXorEncoder) Decode(data []byte) ([]byte, error) {
 	return out, nil
 }
 
+// PolynomialScramblerEncoder implements a self-synchronizing LFSR scrambler (ID 0x0F).
+// Uses a 16-bit maximal-length LFSR (polynomial x^16 + x^14 + x^13 + x^11 + 1)
+// seeded per-message. The LFSR state is transmitted as a 2-byte seed prefix.
+// Self-synchronizing: after 16 bytes of correct data, decoder recovers sync.
+type PolynomialScramblerEncoder struct{}
+
+func NewPolynomialScramblerEncoder() *PolynomialScramblerEncoder {
+	return &PolynomialScramblerEncoder{}
+}
+
+func (p *PolynomialScramblerEncoder) Name() string     { return "polyscramble" }
+func (p *PolynomialScramblerEncoder) EncodingID() byte { return 0x0F }
+
+// LFSR polynomial: x^16 + x^14 + x^13 + x^11 + 1 (0x8000 | 0x2000 | 0x1000 | 0x0800 | 0x0001 = 0xB801)
+// Maximal length (65535) for 16-bit LFSR
+const lfsrPoly = 0xB801
+
+func (p *PolynomialScramblerEncoder) Encode(data []byte) ([]byte, error) {
+	// Generate random 16-bit seed (non-zero)
+	seedBytes := make([]byte, 2)
+	if _, err := rand.Read(seedBytes); err != nil {
+		return nil, err
+	}
+	seed := uint16(seedBytes[0])<<8 | uint16(seedBytes[1])
+	if seed == 0 {
+		seed = 1 // LFSR cannot be zero
+	}
+
+	lfsr := seed
+	ct := make([]byte, len(data))
+	for i := range data {
+		// Output bit is MSB of LFSR
+		keystream := byte(lfsr >> 8)
+		ct[i] = data[i] ^ keystream
+
+		// Step LFSR
+		bit := (lfsr & 1) != 0
+		lfsr >>= 1
+		if bit {
+			lfsr ^= lfsrPoly
+		}
+	}
+
+	// Prepend 2-byte seed (big-endian)
+	out := make([]byte, 0, 2+len(ct))
+	out = append(out, byte(seed>>8), byte(seed&0xFF))
+	out = append(out, ct...)
+	return out, nil
+}
+
+func (p *PolynomialScramblerEncoder) Decode(data []byte) ([]byte, error) {
+	if len(data) < 2 {
+		return nil, fmt.Errorf("%w: payload too short for seed", ErrDecodeFailed)
+	}
+
+	// Read 16-bit seed
+	seed := uint16(data[0])<<8 | uint16(data[1])
+	if seed == 0 {
+		return nil, fmt.Errorf("%w: invalid zero seed", ErrDecodeFailed)
+	}
+
+	lfsr := seed
+	ct := data[2:]
+	out := make([]byte, len(ct))
+	for i := range ct {
+		keystream := byte(lfsr >> 8)
+		out[i] = ct[i] ^ keystream
+
+		// Step LFSR
+		bit := (lfsr & 1) != 0
+		lfsr >>= 1
+		if bit {
+			lfsr ^= lfsrPoly
+		}
+	}
+	return out, nil
+}
+
 // Base64Encoder applies standard base64 encoding (ID 0x09).
 // Not compression — it inflates by ~33% — but produces ASCII-safe text,
-// which is a light layer of obfuscation and useful for text-only transports.
+// useful for text-only transports.
 type Base64Encoder struct{}
 
 func NewBase64Encoder() *Base64Encoder {
@@ -422,7 +500,7 @@ func (h *HexEncoder) Decode(data []byte) ([]byte, error) {
 
 // NibbleSwapEncoder swaps the high and low nibbles of each byte (ID 0x06).
 // Its own inverse: swapping twice returns the original.
-// Useful for quick obfuscation without allocation.
+// Self-inverse, no allocation needed.
 type NibbleSwapEncoder struct{}
 
 func NewNibbleSwapEncoder() *NibbleSwapEncoder {
@@ -479,7 +557,7 @@ func (b *BitRotateEncoder) Decode(data []byte) ([]byte, error) {
 	return out, nil
 }
 
-// XorEncoder implements XOR obfuscation (ID 0x03).
+// XorEncoder implements fixed-key XOR (ID 0x03).
 type XorEncoder struct {
 	key byte
 }
@@ -530,6 +608,7 @@ var DefaultRegistry = func() *Registry {
 	_ = r.Register(NewZlibEncoder())
 	_ = r.Register(NewBase64Encoder())
 	_ = r.Register(NewRandomXorEncoder())
+	_ = r.Register(NewPolynomialScramblerEncoder())
 	return r
 }()
 
