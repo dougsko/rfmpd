@@ -1351,6 +1351,11 @@ function formatTime(date) {
     const now = new Date();
     const diff = now - date;
 
+    // Future timestamp (clock skew) - show actual time
+    if (diff < 0) {
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
     // Less than 1 minute
     if (diff < 60000) {
         return 'Just now';
