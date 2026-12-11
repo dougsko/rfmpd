@@ -14,6 +14,68 @@ const inferredWsUrl = (window.RFMP_CONFIG && window.RFMP_CONFIG.wsUrl)
 // Maximum messages to keep in memory to prevent memory leaks
 const MAX_MESSAGES = 500;
 
+// HTML Templates
+const SETTINGS_FORM_TEMPLATE = (cfg, nickname) => {
+    const node = cfg.node || {};
+    const network = cfg.network || {};
+    const sync = cfg.sync || {};
+    const logging = cfg.logging || {};
+
+    return `
+        <div class="settings-form">
+            <div class="settings-group">
+                <h3>Session</h3>
+                <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
+                <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
+                <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Network</h3>
+                <label>KISS TNC Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
+                <label>KISS TNC Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Sync</h3>
+                <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
+                <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
+                <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Logging</h3>
+                <label>Level
+                    <select id="cfg-log-level">
+                        <option value="debug" ${logging.level === 'debug' ? 'selected' : ''}>debug</option>
+                        <option value="info" ${logging.level === 'info' ? 'selected' : ''}>info</option>
+                        <option value="warn" ${logging.level === 'warn' ? 'selected' : ''}>warn</option>
+                        <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
+                    </select>
+                </label>
+            </div>
+            <div class="settings-group">
+                <h3>Payload Encoding</h3>
+                <label>Encoding
+                    <select id="cfg-encoding">
+                        <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
+                        <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
+                        <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
+                        <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
+                        <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
+                        <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
+                        <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
+                        <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
+                        <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
+                        <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
+                        <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
+                        <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
+                        <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
+                        <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
+                    </select>
+                </label>
+            </div>
+        </div>
+    `;
+};
+
 const app = {
     config: window.RFMP_CONFIG || {
         apiUrl: inferredApiUrl,
@@ -1415,65 +1477,8 @@ function closeSettings() {
 }
 
 function renderSettingsForm(cfg) {
-    const node = cfg.node || {};
-    const network = cfg.network || {};
-    const sync = cfg.sync || {};
-    const logging = cfg.logging || {};
     const nickname = app.state.nickname || localStorage.getItem('rfmp_nickname') || '';
-
-    app.elements.settingsBody.innerHTML = `
-        <div class="settings-form">
-            <div class="settings-group">
-                <h3>Session</h3>
-                <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
-                <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
-                <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
-            </div>
-            <div class="settings-group">
-                <h3>Network</h3>
-                <label>KISS TNC Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
-                <label>KISS TNC Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
-            </div>
-            <div class="settings-group">
-                <h3>Sync</h3>
-                <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
-                <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
-                <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
-            </div>
-            <div class="settings-group">
-                <h3>Logging</h3>
-                <label>Level
-                    <select id="cfg-log-level">
-                        <option value="debug" ${logging.level === 'debug' ? 'selected' : ''}>debug</option>
-                        <option value="info" ${logging.level === 'info' ? 'selected' : ''}>info</option>
-                        <option value="warn" ${logging.level === 'warn' ? 'selected' : ''}>warn</option>
-                        <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
-                    </select>
-                </label>
-            </div>
-            <div class="settings-group">
-                <h3>Payload Encoding</h3>
-                <label>Encoding
-                    <select id="cfg-encoding">
-                        <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
-                        <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
-                        <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
-                        <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
-                        <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
-                        <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
-                        <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
-                        <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
-                        <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
-                        <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
-                        <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
-                        <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
-                        <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
-                        <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
-                    </select>
-                </label>
-            </div>
-        </div>
-    `;
+    app.elements.settingsBody.innerHTML = SETTINGS_FORM_TEMPLATE(cfg, nickname);
 }
 
 async function saveSettings() {
