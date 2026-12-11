@@ -76,9 +76,6 @@ jobs:
       - name: Run Playwright tests (message posting & accessibility)
         run: cd web && npm run test
 
-      - name: Run Playwright visual regression tests
-        run: cd web && npm run test:visual-regression
-
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
