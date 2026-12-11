@@ -585,14 +585,14 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 func formatUnix(v interface{}) string {
 	switch val := v.(type) {
 	case int64:
-		return time.Unix(val, 0).Format(time.RFC3339)
+		return time.Unix(val, 0).UTC().Format("20060102T150405.000Z")
 	case *int64:
 		if val == nil {
 			return ""
 		}
-		return time.Unix(*val, 0).Format(time.RFC3339)
+		return time.Unix(*val, 0).UTC().Format("20060102T150405.000Z")
 	case int:
-		return time.Unix(int64(val), 0).Format(time.RFC3339)
+		return time.Unix(int64(val), 0).UTC().Format("20060102T150405.000Z")
 	default:
 		return ""
 	}

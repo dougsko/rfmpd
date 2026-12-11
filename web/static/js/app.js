@@ -14,6 +14,68 @@ const inferredWsUrl = (window.RFMP_CONFIG && window.RFMP_CONFIG.wsUrl)
 // Maximum messages to keep in memory to prevent memory leaks
 const MAX_MESSAGES = 500;
 
+// HTML Templates
+const SETTINGS_FORM_TEMPLATE = (cfg, nickname) => {
+    const node = cfg.node || {};
+    const network = cfg.network || {};
+    const sync = cfg.sync || {};
+    const logging = cfg.logging || {};
+
+    return `
+        <div class="settings-form">
+            <div class="settings-group">
+                <h3>Session</h3>
+                <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
+                <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
+                <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Network</h3>
+                <label>KISS TNC Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.direwolf_host || '')}"></label>
+                <label>KISS TNC Port<input type="number" id="cfg-dw-port" value="${network.direwolf_port || 8001}"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Sync</h3>
+                <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
+                <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
+                <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Logging</h3>
+                <label>Level
+                    <select id="cfg-log-level">
+                        <option value="debug" ${logging.level === 'debug' ? 'selected' : ''}>debug</option>
+                        <option value="info" ${logging.level === 'info' ? 'selected' : ''}>info</option>
+                        <option value="warn" ${logging.level === 'warn' ? 'selected' : ''}>warn</option>
+                        <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
+                    </select>
+                </label>
+            </div>
+            <div class="settings-group">
+                <h3>Payload Encoding</h3>
+                <label>Encoding
+                    <select id="cfg-encoding">
+                        <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
+                        <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
+                        <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
+                        <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
+                        <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
+                        <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
+                        <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
+                        <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
+                        <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
+                        <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
+                        <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
+                        <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
+                        <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
+                        <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
+                    </select>
+                </label>
+            </div>
+        </div>
+    `;
+};
+
 const app = {
     config: window.RFMP_CONFIG || {
         apiUrl: inferredApiUrl,
@@ -572,17 +634,17 @@ function handleWebSocketMessage(data) {
             }
 
             // Add to local state and display if it's for the current channel
-            app.state.messages.push(m);
+            app.state.messages.unshift(m);
             app.state.messageIds.add(m.id);
 
-            // Cap messages to prevent memory leak (remove oldest)
+            // Cap messages to prevent memory leak
             if (app.state.messages.length > MAX_MESSAGES) {
-                const removed = app.state.messages.splice(0, app.state.messages.length - MAX_MESSAGES);
+                const removed = app.state.messages.splice(MAX_MESSAGES);
                 removed.forEach(msg => app.state.messageIds.delete(msg.id));
             }
 
             if (m.channel === app.state.currentChannel) {
-                prependMessage(m);  // Incremental render (reverse chronological — newest at top)
+                prependMessage(m);  // Incremental render (Option E) — don't re-render entire list
                 updateStats();
                 clearUnread(m.channel);
             } else {
@@ -627,10 +689,10 @@ function updateRadioStatus(connected) {
     
     if (connected) {
         statusElement.classList.add('connected');
-        textElement.textContent = 'Connected';
+        textElement.textContent = 'KISS TNC: Connected';
     } else {
         statusElement.classList.remove('connected');
-        textElement.textContent = 'Disconnected';
+        textElement.textContent = 'KISS TNC: Disconnected';
     }
 }
 
@@ -779,22 +841,22 @@ async function updateStats() {
             app.elements.totalMessages.textContent = status.stats.message_count || 0;
             app.elements.activeNodes.textContent = status.stats.active_nodes || 0;
         }
-        // Update radio (KISS TNC) status from API
-        if (typeof status.connected_to_kiss === 'boolean') {
-            app.state.radioConnected = status.connected_to_kiss;
-            updateRadioStatus(status.connected_to_kiss);
+        // Update radio (Direwolf) status from API
+        if (typeof status.connected_to_direwolf === 'boolean') {
+            app.state.radioConnected = status.connected_to_direwolf;
+            updateRadioStatus(status.connected_to_direwolf);
         }
     } catch (error) {
         console.error('Failed to update stats:', error);
     }
 }
 
-// sortMessagesByTimestamp returns a new array sorted by timestamp (newest first - reverse chronological).
+// sortMessagesByTimestamp returns a new array sorted by timestamp (newest first).
 function sortMessagesByTimestamp(messages) {
     return [...messages].sort((a, b) => {
         const ta = parseTimestamp(a.timestamp).getTime();
         const tb = parseTimestamp(b.timestamp).getTime();
-        return tb - ta; // newest first (reverse chronological)
+        return tb - ta; // newest first
     });
 }
 
@@ -818,7 +880,7 @@ function renderMessages() {
         return;
     }
 
-    // Sort by timestamp (newest first - reverse chronological) before rendering
+    // Sort by timestamp (newest first) before rendering
     const sorted = sortMessagesByTimestamp(app.state.messages);
     sorted.forEach(message => {
         const messageEl = createMessageElement(message);
@@ -826,8 +888,8 @@ function renderMessages() {
     });
 }
 
-// Prepend new message to timeline (reverse chronological order — newest at top).
-// Used for incremental rendering of new WebSocket messages.
+// Prepend new message to timeline — used for incremental rendering of new
+// WebSocket messages so we don't re-render the entire list.
 function prependMessage(message) {
     const messageEl = createMessageElement(message);
     messageEl.classList.add('highlight');
@@ -840,8 +902,13 @@ function prependMessage(message) {
         noMessages.remove();
     }
 
-    // Prepend at top (reverse chronological — newest at top)
-    timeline.insertBefore(messageEl, timeline.firstChild);
+    // Insert at top of timeline (newest first)
+    const firstMessage = timeline.querySelector('.message');
+    if (firstMessage) {
+        timeline.insertBefore(messageEl, firstMessage);
+    } else {
+        timeline.appendChild(messageEl);
+    }
 }
 
 // Append older messages below current ones (used for load-more / pagination).
@@ -857,20 +924,17 @@ function appendOlderMessages(messages) {
         noMessages.remove();
     }
 
-    // Sort descending (newest first) so appending maintains order
-    const sorted = sortMessagesByTimestamp(messages); // newest first
+    // Sort ascending so oldest goes first when appended at bottom
+    const sorted = sortMessagesByTimestamp(messages).reverse(); // oldest first for bottom append
 
     const renderedIds = new Set(
         Array.from(timeline.querySelectorAll('.message')).map(el => el.dataset.messageId)
     );
 
-    // Iterate in order (newest first) so appending maintains order
-    for (let i = 0; i < sorted.length; i++) {
-        const message = sorted[i];
+    for (const message of sorted) {
         if (!renderedIds.has(message.id)) {
             const messageEl = createMessageElement(message);
             timeline.appendChild(messageEl);
-            renderedIds.add(message.id);
         }
     }
 }
@@ -884,15 +948,13 @@ function createMessageElement(message) {
     // Parse timestamp
     const time = parseTimestamp(message.timestamp);
     const timeStr = formatTime(time);
-
-    // Tooltip showing full timestamp (local time)
-    const fullTimeStr = time ? time.toLocaleString(undefined, {
+    const fullTimeStr = time.toLocaleString(undefined, {
         year: time.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
         month: 'short',
         day: 'numeric',
         hour: '2-digit',
         minute: '2-digit'
-    }) : '';
+    });
 
     // Prefer server-provided author or display `from` (set by API/WS); fall back to node callsign
     const parsed = parseFromNode(message.from_node);
@@ -986,26 +1048,6 @@ function createMessageElement(message) {
 }
 
 // Prepend new message to timeline
-function prependMessage(message) {
-    const messageEl = createMessageElement(message);
-    messageEl.classList.add('highlight');
-
-    const timeline = app.elements.timeline;
-    const firstMessage = timeline.querySelector('.message');
-
-    if (firstMessage) {
-        timeline.insertBefore(messageEl, firstMessage);
-    } else {
-        timeline.appendChild(messageEl);
-    }
-
-    // Remove no-messages placeholder if it exists
-    const noMessages = timeline.querySelector('.no-messages');
-    if (noMessages) {
-        noMessages.remove();
-    }
-}
-
 // Parse from_node to get display name and callsign
 function parseFromNode(fromNode) {
     // The daemon sends messages in the format "CALLSIGN" or "CALLSIGN-SSID"
@@ -1172,7 +1214,7 @@ async function sendMessage() {
                 if (message.channel === app.state.currentChannel) {
                     app.state.messages.unshift(message);
                     app.state.messageIds.add(message.id);
-                    prependMessage(message);  // Incremental render (reverse chronological)
+                    prependMessage(message);  // Incremental render
                 }
             }
 
@@ -1250,10 +1292,6 @@ function cancelReply() {
     app.elements.replyToBox.classList.add('hidden');
 }
 
-// Expose for testing
-window.replyToMessage = replyToMessage;
-window.cancelReply = cancelReply;
-
 // Sidebar toggle
 function toggleSidebar() {
     const isOpen = app.elements.sidebar.classList.toggle('open');
@@ -1322,7 +1360,7 @@ function parseTimestamp(ts) {
         return new Date(n);
     }
 
-    // Match YYYYMMDDTHHMMSS.fffZ (UTC with milliseconds)
+    // Match YYYYMMDDTHHMMSS.fffZ (UTC with milliseconds) — note the dot before fff
     const msRe = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.(\d{3})Z$/i;
     const m = s.match(msRe);
     if (m) {
@@ -1359,32 +1397,33 @@ function parseTimestamp(ts) {
 }
 
 function formatTime(date) {
-    if (!(date instanceof Date) || isNaN(date.getTime())) {
-        return '';
-    }
-
     const now = new Date();
-    const msgDate = new Date(date);
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const tomorrowStart = new Date(todayStart);
-    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+    const diff = now - date;
 
-    const localeTime = msgDate.toLocaleTimeString(undefined, {
-        hour: '2-digit',
-        minute: '2-digit'
-    });
-
-    const localeDate = msgDate.toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: msgDate.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
-    });
-
-    if (msgDate >= todayStart && msgDate < tomorrowStart) {
-        return localeTime;
+    // Future timestamp (clock skew) - show actual time
+    if (diff < 0) {
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 
-    return `${localeDate} ${localeTime}`;
+    // Less than 1 minute
+    if (diff < 60000) {
+        return 'Just now';
+    }
+
+    // Less than 1 hour
+    if (diff < 3600000) {
+        const minutes = Math.floor(diff / 60000);
+        return `${minutes}m`;
+    }
+
+    // Less than 24 hours
+    if (diff < 86400000) {
+        const hours = Math.floor(diff / 3600000);
+        return `${hours}h`;
+    }
+
+    // More than 24 hours - show date
+    return date.toLocaleDateString();
 }
 
 function escapeHtml(text) {
@@ -1438,81 +1477,10 @@ function closeSettings() {
 }
 
 function renderSettingsForm(cfg) {
-    const node = cfg.node || {};
-    const network = cfg.network || {};
-    const sync = cfg.sync || {};
-    const logging = cfg.logging || {};
     const nickname = app.state.nickname || localStorage.getItem('rfmp_nickname') || '';
-
-    app.elements.settingsBody.innerHTML = `
-        <div class="settings-tabs">
-            <button class="settings-tab active" data-tab="general">General</button>
-        </div>
-        <div class="settings-tab-content active" id="tab-general">
-            <div class="settings-form">
-                <div class="settings-group">
-                    <h3>Session</h3>
-                    <label>Nickname<input type="text" id="cfg-nickname" value="${escapeHtml(nickname)}" placeholder="Session nickname"></label>
-                    <label>Callsign<input type="text" id="cfg-callsign" value="${escapeHtml(node.callsign || '')}"></label>
-                    <label>SSID<input type="number" id="cfg-ssid" value="${node.ssid || 0}" min="0" max="15"></label>
-                </div>
-                <div class="settings-group">
-                    <h3>Network</h3>
-                    <label>KISS Host<input type="text" id="cfg-dw-host" value="${escapeHtml(network.kiss_host || '')}"></label>
-                    <label>KISS Port<input type="number" id="cfg-dw-port" value="${network.kiss_port || 8001}"></label>
-                </div>
-                <div class="settings-group">
-                    <h3>Sync</h3>
-                    <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
-                    <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 120}" min="5"></label>
-                </div>
-                <div class="settings-group">
-                    <h3>Logging</h3>
-                    <label>Level
-                        <select id="cfg-log-level">
-                            <option value="debug" ${logging.level === 'debug' ? 'selected' : ''}>debug</option>
-                            <option value="info" ${logging.level === 'info' ? 'selected' : ''}>info</option>
-                            <option value="warn" ${logging.level === 'warn' ? 'selected' : ''}>warn</option>
-                            <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
-                        </select>
-                    </label>
-                </div>
-                <div class="settings-group">
-                    <h3>Payload Encoding</h3>
-                    <label>Encoding
-                        <select id="cfg-encoding">
-                            <option value="none" ${cfg.protocol && cfg.protocol.payload_encoding === 'none' || !cfg.protocol && 'none' ? 'selected' : ''}>none</option>
-                            <option value="gzip" ${cfg.protocol && cfg.protocol.payload_encoding === 'gzip' ? 'selected' : ''}>gzip</option>
-                            <option value="deflate" ${cfg.protocol && cfg.protocol.payload_encoding === 'deflate' ? 'selected' : ''}>deflate</option>
-                            <option value="xor" ${cfg.protocol && cfg.protocol.payload_encoding === 'xor' ? 'selected' : ''}>xor</option>
-                            <option value="reverse" ${cfg.protocol && cfg.protocol.payload_encoding === 'reverse' ? 'selected' : ''}>reverse</option>
-                            <option value="shift" ${cfg.protocol && cfg.protocol.payload_encoding === 'shift' ? 'selected' : ''}>shift</option>
-                            <option value="nibbleswap" ${cfg.protocol && cfg.protocol.payload_encoding === 'nibbleswap' ? 'selected' : ''}>nibbleswap</option>
-                            <option value="bitrotate" ${cfg.protocol && cfg.protocol.payload_encoding === 'bitrotate' ? 'selected' : ''}>bitrotate</option>
-                            <option value="lzw" ${cfg.protocol && cfg.protocol.payload_encoding === 'lzw' ? 'selected' : ''}>lzw</option>
-                            <option value="base32" ${cfg.protocol && cfg.protocol.payload_encoding === 'base32' ? 'selected' : ''}>base32</option>
-                            <option value="hex" ${cfg.protocol && cfg.protocol.payload_encoding === 'hex' ? 'selected' : ''}>hex</option>
-                            <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
-                            <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
-                            <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
-                        </select>
-                    </label>
-                </div>
-            </div>
-        </div>
-    `;
-
-    // Wire up tab switching
-    app.elements.settingsBody.querySelectorAll('.settings-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-            app.elements.settingsBody.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
-            app.elements.settingsBody.querySelectorAll('.settings-tab-content').forEach(c => c.classList.remove('active'));
-            tab.classList.add('active');
-            const target = document.getElementById('tab-' + tab.dataset.tab);
-            if (target) target.classList.add('active');
-        });
-    });
+    app.elements.settingsBody.innerHTML = SETTINGS_FORM_TEMPLATE(cfg, nickname);
 }
+
 async function saveSettings() {
     const cfg = {
         node: {
@@ -1520,12 +1488,13 @@ async function saveSettings() {
             ssid: parseInt(document.getElementById('cfg-ssid').value) || 0
         },
         network: {
-            kiss_host: document.getElementById('cfg-dw-host').value.trim(),
-            kiss_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001
+            direwolf_host: document.getElementById('cfg-dw-host').value.trim(),
+            direwolf_port: parseInt(document.getElementById('cfg-dw-port').value) || 8001
         },
         sync: {
             sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
-            sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 120
+            sync_interval_min: parseInt(document.getElementById('cfg-sync-interval-min').value) || 30,
+            sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 600
         },
         logging: {
             level: document.getElementById('cfg-log-level').value
