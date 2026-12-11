@@ -668,16 +668,16 @@ function updateConnectionStatus(status) {
         case 'connected':
             app.state.connected = true;
             statusElement.classList.add('connected');
-            textElement.textContent = 'Connected';
+            textElement.textContent = 'WS: Connected';
             break;
         case 'connecting':
             app.state.connected = false;
             statusElement.classList.add('connecting');
-            textElement.textContent = 'Connecting...';
+            textElement.textContent = 'WS: Connecting...';
             break;
         default:
             app.state.connected = false;
-            textElement.textContent = 'Disconnected';
+            textElement.textContent = 'WS: Disconnected';
     }
 }
 
@@ -689,10 +689,10 @@ function updateRadioStatus(connected) {
     
     if (connected) {
         statusElement.classList.add('connected');
-        textElement.textContent = 'KISS TNC: Connected';
+        textElement.textContent = 'Modem: Connected';
     } else {
         statusElement.classList.remove('connected');
-        textElement.textContent = 'KISS TNC: Disconnected';
+        textElement.textContent = 'Modem: Disconnected';
     }
 }
 
