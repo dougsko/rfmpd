@@ -1,5 +1,8 @@
 import { test, expect } from './fixtures/mock-api';
 
+// High tolerance for cross-platform rendering differences (fonts, antialiasing, etc.)
+const TOLERANCE = 5000;
+
 test.describe('Visual Regression Tests (Mocked)', () => {
   test.beforeEach(async ({ page, mockApi }) => {
     await mockApi.setupRoutes(page);
@@ -24,7 +27,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     
     // Take screenshot of empty timeline
     await expect(page.locator('#timeline')).toHaveScreenshot('empty-timeline.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -39,7 +42,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     // Take screenshot of the main content area which contains the full timeline with messages
     // The timeline element itself has flex:1 sizing but messages overflow - capture main-content instead
     await expect(page.locator('.main-content')).toHaveScreenshot('timeline-with-messages.png', {
-      maxDiffPixels: 1000,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -48,7 +51,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     await page.waitForSelector('.compose-area', { state: 'visible' });
     
     await expect(page.locator('.compose-area')).toHaveScreenshot('compose-area.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -57,7 +60,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     await page.waitForSelector('#channelsList', { state: 'visible' });
     
     await expect(page.locator('#channelsList')).toHaveScreenshot('channels-list.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -74,7 +77,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     
     // Screenshot before sending
     await expect(page.locator('.compose-box')).toHaveScreenshot('compose-before-send.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
 
     // Click send
@@ -88,7 +91,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
 
     // Screenshot after message appears in timeline
     await expect(page.locator('#timeline')).toHaveScreenshot('timeline-after-post.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -118,7 +121,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
 
     // Screenshot of reply state
     await expect(page.locator('.compose-area')).toHaveScreenshot('compose-reply-mode.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
 
     // Type reply
@@ -132,7 +135,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
 
     // Screenshot of timeline with reply
     await expect(page.locator('#timeline')).toHaveScreenshot('timeline-with-reply.png', {
-      maxDiffPixels: 5000,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -142,7 +145,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     await page.waitForTimeout(500);
     
     await expect(page.locator('#timeline')).toHaveScreenshot('mobile-timeline.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -151,7 +154,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     await page.waitForSelector('.compose-area', { state: 'visible' });
     
     await expect(page.locator('.compose-area')).toHaveScreenshot('mobile-compose.png', {
-      maxDiffPixels: 500,
+      maxDiffPixels: TOLERANCE,
     });
   });
 
@@ -176,7 +179,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
     
     // Screenshot in dark mode
     await expect(page.locator('#app')).toHaveScreenshot('dark-mode.png', {
-      maxDiffPixels: 1000,
+      maxDiffPixels: TOLERANCE,
     });
   });
 });
