@@ -986,26 +986,6 @@ function createMessageElement(message) {
 }
 
 // Prepend new message to timeline
-function prependMessage(message) {
-    const messageEl = createMessageElement(message);
-    messageEl.classList.add('highlight');
-
-    const timeline = app.elements.timeline;
-    const firstMessage = timeline.querySelector('.message');
-
-    if (firstMessage) {
-        timeline.insertBefore(messageEl, firstMessage);
-    } else {
-        timeline.appendChild(messageEl);
-    }
-
-    // Remove no-messages placeholder if it exists
-    const noMessages = timeline.querySelector('.no-messages');
-    if (noMessages) {
-        noMessages.remove();
-    }
-}
-
 // Parse from_node to get display name and callsign
 function parseFromNode(fromNode) {
     // The daemon sends messages in the format "CALLSIGN" or "CALLSIGN-SSID"
