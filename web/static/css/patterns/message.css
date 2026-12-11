@@ -263,44 +263,35 @@
 }
 
 /* ==========================================================================
-   Reply Indicator
+   Reply Indicator (matches JS-generated .message-reply-to)
    ========================================================================== */
-.message-reply-indicator {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-bg-secondary);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
+.message-reply-to {
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--color-border-subtle);
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 
-.message-reply-indicator svg {
-  width: 14px;
-  height: 14px;
-  color: var(--color-text-tertiary);
-  flex-shrink: 0;
+.message-reply-to strong {
+  color: var(--color-accent);
 }
 
-.message-reply-author {
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-primary);
-  text-decoration: none;
-}
-
-.message-reply-author:hover {
-  text-decoration: underline;
-}
-
-.message-reply-content {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-tertiary);
-  font-weight: var(--font-weight-normal);
+@media (width <= 767px) {
+  .message-reply-to {
+    font-size: var(--text-base);
+    color: var(--color-text-primary);
+    padding-left: var(--space-2);
+    border-left-width: 3px;
+    background: var(--color-bg-secondary);
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    margin-bottom: var(--space-2);
+  }
+  .message-reply-to strong {
+    color: var(--color-accent);
+  }
 }
 
 /* ==========================================================================
@@ -499,7 +490,8 @@
   }
   
   .message-reply-indicator,
-  .message-boost-indicator {
+  .message-boost-indicator,
+  .message-reply-to {
     background: Canvas;
     border: 1px solid CanvasText;
   }

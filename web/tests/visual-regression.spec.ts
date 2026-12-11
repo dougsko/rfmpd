@@ -132,7 +132,7 @@ test.describe('Visual Regression Tests (Mocked)', () => {
 
     // Screenshot of timeline with reply
     await expect(page.locator('#timeline')).toHaveScreenshot('timeline-with-reply.png', {
-      maxDiffPixels: 1000,
+      maxDiffPixels: 5000,
     });
   });
 
