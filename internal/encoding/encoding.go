@@ -316,7 +316,7 @@ func NewPolynomialScramblerEncoder() *PolynomialScramblerEncoder {
 	return &PolynomialScramblerEncoder{}
 }
 
-func (p *PolynomialScramblerEncoder) Name() string     { return "polyscramble" }
+func (p *PolynomialScramblerEncoder) Name() string     { return "polynomial" }
 func (p *PolynomialScramblerEncoder) EncodingID() byte { return 0x0F }
 
 // LFSR polynomial: x^16 + x^14 + x^13 + x^11 + 1 (0x8000 | 0x2000 | 0x1000 | 0x0800 | 0x0001 = 0xB801)

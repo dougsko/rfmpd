@@ -487,7 +487,7 @@ func (s *Server) handleEncoding(w http.ResponseWriter, r *http.Request) {
 
 // availableEncodings returns the list of valid payload encoding names.
 func availableEncodings() []string {
-	return []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64", "randomxor"}
+	return []string{"none", "gzip", "deflate", "xor", "reverse", "shift", "nibbleswap", "bitrotate", "lzw", "base32", "hex", "zlib", "base64", "randomxor", "polynomial"}
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {

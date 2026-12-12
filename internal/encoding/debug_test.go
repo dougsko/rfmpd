@@ -87,7 +87,7 @@ func TestPolynomialScramblerEncoderRoundTrip(t *testing.T) {
 
 func TestPolynomialScramblerEncoderWithHeader(t *testing.T) {
 	data := []byte("test message for polynomial scrambler")
-	wrapped, err := EncodeWithHeader(DefaultRegistry, "polyscramble", data)
+	wrapped, err := EncodeWithHeader(DefaultRegistry, "polynomial", data)
 	if err != nil {
 		t.Fatal(err)
 	}
