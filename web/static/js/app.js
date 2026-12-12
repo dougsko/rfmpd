@@ -15,7 +15,7 @@ const inferredWsUrl = (window.RFMP_CONFIG && window.RFMP_CONFIG.wsUrl)
 const MAX_MESSAGES = 500;
 
 // HTML Templates
-const SETTINGS_FORM_TEMPLATE = (cfg, nickname) => {
+const SETTINGS_FORM_TEMPLATE = (cfg, nickname, theme) => {
     const node = cfg.node || {};
     const network = cfg.network || {};
     const sync = cfg.sync || {};
@@ -69,6 +69,16 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname) => {
                         <option value="zlib" ${cfg.protocol && cfg.protocol.payload_encoding === 'zlib' ? 'selected' : ''}>zlib</option>
                         <option value="base64" ${cfg.protocol && cfg.protocol.payload_encoding === 'base64' ? 'selected' : ''}>base64</option>
                         <option value="randomxor" ${cfg.protocol && cfg.protocol.payload_encoding === 'randomxor' ? 'selected' : ''}>randomxor</option>
+                        <option value="polynomial" ${cfg.protocol && cfg.protocol.payload_encoding === 'polynomial' ? 'selected' : ''}>polynomial</option>
+                    </select>
+                </label>
+            </div>
+            <div class="settings-group">
+                <h3>Appearance</h3>
+                <label>Theme
+                    <select id="cfg-theme">
+                        <option value="light" ${theme === 'light' ? 'selected' : ''}>Light</option>
+                        <option value="dark" ${theme === 'dark' ? 'selected' : ''}>Dark</option>
                     </select>
                 </label>
             </div>
@@ -137,9 +147,6 @@ function initializeElements() {
         themeIcon: document.getElementById('themeIcon'),
 
         // Settings modal
-        settingsThemeBtn: document.getElementById('settingsThemeBtn'),
-        settingsThemeIcon: document.getElementById('settingsThemeIcon'),
-        settingsThemeValue: document.getElementById('settingsThemeValue'),
 
         // Sidebar
         sidebar: document.getElementById('sidebar'),
@@ -373,9 +380,6 @@ function setupEventListeners() {
     }
     if (app.elements.sidebarThemeBtn) {
         app.elements.sidebarThemeBtn.addEventListener('click', toggleTheme);
-    }
-    if (app.elements.settingsThemeBtn) {
-        app.elements.settingsThemeBtn.addEventListener('click', toggleTheme);
     }
 
     // Channel switching
@@ -1325,13 +1329,6 @@ function updateThemeIcon(theme) {
         const sidebarUse = app.elements.sidebarThemeIcon.querySelector('use');
         if (sidebarUse) sidebarUse.setAttribute('href', href);
     }
-    if (app.elements.settingsThemeIcon) {
-        const settingsUse = app.elements.settingsThemeIcon.querySelector('use');
-        if (settingsUse) settingsUse.setAttribute('href', href);
-    }
-    if (app.elements.settingsThemeValue) {
-        app.elements.settingsThemeValue.textContent = theme.charAt(0).toUpperCase() + theme.slice(1);
-    }
 }
 
 // Toast notifications
@@ -1457,6 +1454,17 @@ async function openSettings() {
     } catch (e) {
         app.elements.settingsBody.innerHTML = '<div class="settings-error">Failed to load configuration</div>';
     }
+    
+    // Add event listener for theme select in settings form
+    const themeSelect = document.getElementById('cfg-theme');
+    if (themeSelect) {
+        themeSelect.addEventListener('change', (e) => {
+            const newTheme = e.target.value;
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('rfmp_theme', newTheme);
+            updateThemeIcon(newTheme);
+        });
+    }
 }
 
 function checkForUpdateSilent() {
@@ -1478,7 +1486,8 @@ function closeSettings() {
 
 function renderSettingsForm(cfg) {
     const nickname = app.state.nickname || localStorage.getItem('rfmp_nickname') || '';
-    app.elements.settingsBody.innerHTML = SETTINGS_FORM_TEMPLATE(cfg, nickname);
+    const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+    app.elements.settingsBody.innerHTML = SETTINGS_FORM_TEMPLATE(cfg, nickname, currentTheme);
 }
 
 async function saveSettings() {
@@ -1503,6 +1512,13 @@ async function saveSettings() {
             payload_encoding: document.getElementById('cfg-encoding').value
         }
     };
+    
+    // Add theme to config
+    const themeField = document.getElementById('cfg-theme');
+    if (themeField) {
+        cfg.protocol = cfg.protocol || {};
+        cfg.protocol.theme = themeField.value;
+    }
     
     // Save nickname to localStorage for session persistence
     const nicknameField = document.getElementById('cfg-nickname');
