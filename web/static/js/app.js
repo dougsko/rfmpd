@@ -637,8 +637,25 @@ function handleWebSocketMessage(data) {
                 }
             }
 
-            // Add to local state and display if it's for the current channel
-            app.state.messages.unshift(m);
+            // Check for duplicates before adding
+            if (app.state.messageIds.has(m.id)) {
+                return;
+            }
+
+            // Add to local state (keep sorted by timestamp newest first)
+            // Find correct position based on timestamp
+            const msgTime = parseTimestamp(m.timestamp).getTime();
+            let insertIndex = app.state.messages.findIndex(existingMsg => {
+                const existingTime = parseTimestamp(existingMsg.timestamp).getTime();
+                return existingTime < msgTime; // Insert before older messages
+            });
+            
+            // If not found (all messages are older), append to end
+            if (insertIndex === -1) {
+                insertIndex = app.state.messages.length;
+            }
+            
+            app.state.messages.splice(insertIndex, 0, m);
             app.state.messageIds.add(m.id);
 
             // Cap messages to prevent memory leak
@@ -648,7 +665,8 @@ function handleWebSocketMessage(data) {
             }
 
             if (m.channel === app.state.currentChannel) {
-                prependMessage(m);  // Incremental render (Option E) — don't re-render entire list
+                // Insert at correct position in DOM based on timestamp
+                insertMessageAtPosition(m, insertIndex);
                 updateStats();
                 clearUnread(m.channel);
             } else {
@@ -912,6 +930,44 @@ function prependMessage(message) {
         timeline.insertBefore(messageEl, firstMessage);
     } else {
         timeline.appendChild(messageEl);
+    }
+}
+
+// Insert message at a specific position in the timeline.
+// index 0 = top (newest), index N-1 = bottom (oldest)
+function insertMessageAtPosition(message, index) {
+    const messageEl = createMessageElement(message);
+    messageEl.classList.add('highlight');
+
+    const timeline = app.elements.timeline;
+
+    // Remove no-messages placeholder if it exists
+    const noMessages = timeline.querySelector('.no-messages');
+    if (noMessages) {
+        noMessages.remove();
+    }
+
+    // Get all current message elements
+    const messageEls = Array.from(timeline.querySelectorAll('.message'));
+
+    if (messageEls.length === 0) {
+        // No messages yet, just append
+        timeline.appendChild(messageEl);
+        return;
+    }
+
+    // Calculate the target position
+    // index 0 = before first message (top)
+    // index N = after last message (bottom)
+    if (index <= 0) {
+        // Insert at top
+        timeline.insertBefore(messageEl, messageEls[0]);
+    } else if (index >= messageEls.length) {
+        // Insert at bottom
+        timeline.appendChild(messageEl);
+    } else {
+        // Insert at specific position
+        timeline.insertBefore(messageEl, messageEls[index]);
     }
 }
 
@@ -1397,7 +1453,7 @@ function formatTime(date) {
     const now = new Date();
     const diff = now - date;
 
-    // Future timestamp (clock skew) - show actual time
+    // Future timestamp (clock skew) - show actual time in 24-hour format
     if (diff < 0) {
         return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
@@ -1407,16 +1463,9 @@ function formatTime(date) {
         return 'Just now';
     }
 
-    // Less than 1 hour
-    if (diff < 3600000) {
-        const minutes = Math.floor(diff / 60000);
-        return `${minutes}m`;
-    }
-
-    // Less than 24 hours
+    // 1 minute to less than 24 hours - show 24-hour clock time
     if (diff < 86400000) {
-        const hours = Math.floor(diff / 3600000);
-        return `${hours}h`;
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 
     // More than 24 hours - show date
