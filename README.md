@@ -1,6 +1,6 @@
 # RFMP Daemon (rfmpd)
 
-[![Go Version](https://img.shields.io/badge/go-1.22+-blue.svg)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/go-1.24+-blue.svg)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/dougsko/rfmpd)](https://github.com/dougsko/rfmpd/releases)
 
@@ -24,7 +24,7 @@
 │         │ audio + PTT                                     │ HTTP :8080    │    │
 │  ┌──────┴───────┐                               ┌─────────┴──────────┐    │
 │  │  Sound card  │                               │   Web UI / API    │    │
-│  │  (Digirig,   │                               │   (React + SSE)   │    │
+│  │  (Digirig,   │                               │ (JS + WebSocket)  │    │
 │  │   QMX, etc.) │                               └───────────────────┘    │
 │  └──────────────┘                                                            │
 └────────────────────────────────────────────────────────────────────────────┘
@@ -34,9 +34,9 @@
                          └─────────┘
 ```
 
-- **rfmpd**: Single Go binary. Handles RFMP protocol, message storage (SQLite), state-vector synchronization with bloom filters, fragmentation/reassembly, timing, REST API, and embedded React web UI.
+- **rfmpd**: Single Go binary. Handles RFMP protocol, message storage (SQLite), state-vector synchronization with bloom filters, fragmentation/reassembly, timing, REST API, WebSocket updates, and an embedded vanilla JavaScript web UI.
 - **KISS TNC**: External process (Direwolf, modem73, soundmodem, kissattach, etc.). Handles sound card I/O, modem (1200/300 baud), PTT, KISS framing. **Managed separately by user** — rfmpd only connects via TCP KISS.
-- **Web UI**: Served from embedded static files. Real-time updates via Server-Sent Events (SSE). No external dependencies at runtime.
+- **Web UI**: Served from embedded static files. Real-time message updates via WebSocket. No external frontend dependencies at runtime.
 
 ---
 
@@ -55,13 +55,13 @@
 
 ### Daemon Capabilities
 - **SQLite storage**: Messages, fragments, nodes, channels, users, vector clock, transmission queue
-- **Transmission queue**: Persistent, priority-scheduled with retry/backoff
+- **Transmission queue**: SQLite-backed with delayed scheduling; stale pending entries are discarded at startup
 - **Payload encoding**: 14 built-in encodings (none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor) with single-byte wire ID prefix
 - **Offline mode**: Run without a KISS TNC for development/testing
 - **RF simulator**: Built-in KISS broker (`cmd/rf-sim`) for multi-node CI testing with packet loss, latency, baud-rate limiting
 - **Hardware display**: Optional `rfmp-display` binary for small LCD/OLED screens (keyboard/LED/framebuffer)
 
-### Web UI (React, embedded)
+### Web UI (vanilla JavaScript, embedded)
 - **Messages timeline**: Channel-filtered, infinite scroll, reply threading, author badges
 - **Channel management**: Create/delete channels, per-channel message counts
 - **Node list**: Active nodes with last-seen, message/sync/req counts
@@ -77,7 +77,7 @@
 - **Theme**: Light/dark toggle (persisted in localStorage)
 - **Responsive**: Mobile-first, works on phone browsers
 
-### API (REST + SSE)
+### API (REST + WebSocket)
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/health` | Health check |
@@ -89,13 +89,14 @@
 | POST | `/channels` | Create channel |
 | DELETE | `/channels/:name` | Delete channel (if empty) |
 | GET | `/status` | Daemon status (version, uptime, connected, callsign, stats) |
-| GET | `/callsign` | Get current callsign/SSID |
-| POST | `/callsign` | Set callsign/SSID (persists) |
+| GET | `/version` | Version/commit information |
+| GET | `/config/callsign` | Get current callsign/SSID |
+| POST | `/config/callsign` | Set callsign/SSID (persists) |
 | GET | `/config` | Full config (for UI settings form) |
 | PUT | `/config` | Update config (merged, validated, persisted) |
-| GET | `/encoding` | Current + available payload encodings |
-| PUT | `/encoding` | Change payload encoding (persists) |
-| GET | `/stream` | SSE: real-time messages, status, TNC connection state |
+| GET | `/config/encoding` | Current + available payload encodings |
+| PUT | `/config/encoding` | Change payload encoding (persists) |
+| GET | `/stream` | WebSocket: real-time message updates |
 | GET | `/update/check` | Check GitHub for latest release |
 | POST | `/update/install` | Download & install latest release (restarts service) |
 | POST | `/shutdown` | Shutdown host (requires root) |
@@ -246,6 +247,19 @@ Open `http://<host>:8080` in a browser.
 
 ## Testing & Simulation
 
+### Unit and browser tests
+
+```bash
+# Go unit and integration tests
+go test ./...
+
+# Browser tests (desktop and mobile Chromium)
+cd web
+npm ci
+npx playwright install chromium
+npm test
+```
+
 ### RF Simulator (multi-node, no radio needed)
 ```bash
 # Build
@@ -321,7 +335,7 @@ rfmpd/
 │   ├── carrier-hat/     # KiCad PCB (generate_pcb.py)
 │   └── enclosure/       # OpenSCAD + STL
 ├── internal/
-│   ├── api/             # REST API + SSE + embedded web UI
+│   ├── api/             # REST API + WebSocket + embedded web UI
 │   ├── config/          # YAML config with defaults & persistence
 │   ├── daemon/          # Core daemon (run loops, frame handling, sync)
 │   ├── encoding/        # 14 payload encodings + registry
@@ -330,7 +344,7 @@ rfmpd/
 │   ├── storage/         # SQLite database (messages, nodes, channels, queue)
 │   ├── sync/            # Bloom filters, timing/delay calculations
 │   └── version/         # Version info
-├── web/                 # React web UI source (embedded at build)
+├── web/                 # Vanilla JavaScript web UI source (embedded at build)
 │   ├── static/css/style.css
 │   ├── static/js/app.js
 │   └── index.html

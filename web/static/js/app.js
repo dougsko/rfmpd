@@ -92,16 +92,16 @@ const app = {
         wsUrl: inferredWsUrl
     },
     state: {
-        callsign: localStorage.getItem('rfmp_callsign') || '',
-        ssid: parseInt(localStorage.getItem('rfmp_ssid')) || 0,
-        nickname: localStorage.getItem('rfmp_nickname') || '',
+        callsign: '',
+        ssid: 0,
+        nickname: '',
         currentChannel: 'general',
         messages: [],
         messageIds: new Set(),  // O(1) deduplication lookup
         nodes: [],
         channels: {},
-        channelOrder: JSON.parse(localStorage.getItem('rfmp_channel_order') || 'null') || [],
-        channelUnread: JSON.parse(localStorage.getItem('rfmp_channel_unread') || '{}'),
+        channelOrder: [],
+        channelUnread: {},
         replyTo: null,
         connected: false,
         hasConnectedBefore: false,  // Track first connect vs reconnect
@@ -136,6 +136,7 @@ function initializeElements() {
         usernameModal: document.getElementById('usernameModal'),
         usernameInput: document.getElementById('usernameInput'),
         startBtn: document.getElementById('startBtn'),
+        generateNickBtn: document.getElementById('generateNickBtn'),
 
         // App container
         app: document.getElementById('app'),
@@ -213,8 +214,8 @@ function renderChannels() {
         if (!order.includes(n)) order.push(n);
     });
 
-    // If still empty (no channels loaded), use defaults
-    const channelNames = order.length ? order : ['general', 'ops', 'weather'];
+    // Only show channels from API (no hardcoded defaults)
+    const channelNames = order.length ? order : [];
 
     channelNames.forEach(name => {
         const btn = document.createElement('button');
@@ -226,29 +227,35 @@ function renderChannels() {
         // Only show badge for channels NOT currently viewed that have unread messages
         const showBadge = !isCurrent && unread > 0;
 
+        const channelData = app.state.channels[name] || {};
+        const messageCount = channelData.message_count || 0;
+        const canDelete = messageCount === 0;
+
         btn.innerHTML = `
             <svg class="icon icon-sm"><use href="#icon-hash"/></svg>
             <span>${escapeHtml(name)}</span>
             ${showBadge ? `<span class="channel-badge">${unread}</span>` : ''}
-            <span class="channel-delete" title="Delete channel">&times;</span>
+            ${canDelete ? `<span class="channel-delete" title="Delete channel">&times;</span>` : ''}
         `;
 
-        const delBtn = btn.querySelector('.channel-delete');
-        delBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            deleteChannel(name);
-        });
+        if (canDelete) {
+            const delBtn = btn.querySelector('.channel-delete');
+            delBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                deleteChannel(name);
+            });
+        }
 
         list.appendChild(btn);
     });
 }
 
 function saveChannelOrder() {
-    try { localStorage.setItem('rfmp_channel_order', JSON.stringify(app.state.channelOrder || [])); } catch (e) {}
+    // Channel order stored in app.state only (no persistence)
 }
 
 function saveUnreadCounts() {
-    try { localStorage.setItem('rfmp_channel_unread', JSON.stringify(app.state.channelUnread || {})); } catch (e) {}
+    // Unread counts stored in app.state only (no persistence)
 }
 
 function moveChannelToFront(name) {
@@ -363,6 +370,10 @@ function setupEventListeners() {
     // Username modal
     app.elements.usernameInput.addEventListener('input', handleUsernameInput);
     app.elements.startBtn.addEventListener('click', handleStartApp);
+    app.elements.generateNickBtn.addEventListener('click', () => {
+        app.elements.usernameInput.value = generateRandomNickname();
+        handleUsernameInput();
+    });
     app.elements.usernameInput.addEventListener('keypress', (e) => {
         if (e.key === 'Enter' && !app.elements.startBtn.disabled) {
             handleStartApp();
@@ -454,10 +465,34 @@ function setupEventListeners() {
 // Random name generator — small list of amateur-radio-style callsigns
 // that are easy to read over the air. User can also type a custom nickname.
 const randomNicknames = [
-    'KC1RFM', 'WA9ZZZ', 'N0CALL', 'KD0ABC', 'AE5XYZ',
-    'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo',
-    'Fox', 'Storm', 'River', 'Mountain', 'Ocean',
-    'Luna', 'Nova', 'Orion', 'Polaris', 'Zenith'
+    // Predator names
+    'Bear', 'Boar', 'Bull', 'Cheetah', 'Cobra', 'Cougar', 'Croc', 'Eagle', 'Falcon', 'Grizzly',
+    'Hawk', 'Hippo', 'Hyena', 'Jackal', 'Jaguar', 'Kestrel', 'Leopard', 'Lion', 'Lynx', 'Mantis',
+    'Orca', 'Panther', 'Python', 'Ram', 'Raptor', 'Raven', 'Rhino', 'Shark', 'Stag', 'Stingray',
+    'Talon', 'Tiger', 'Viper', 'Wolf',
+    // Tactical/ops code names
+    'Ace', 'Arrow', 'Beacon', 'Bishop', 'Blade', 'Bolt', 'Chipper', 'Dagger', 'Flank', 'Flare',
+    'Ghost', 'Goose', 'Guardian', 'Havoc', 'Hollywood', 'Hunter', 'Iceman', 'Jester', 'Joker', 'Keeper',
+    'King', 'Knight', 'Lance', 'Maverick', 'Onyx', 'Patrol', 'Pawn', 'Phantom', 'Point',
+    'Ranger', 'Razor', 'Reaper', 'Recon', 'Rogue', 'Rook', 'Saber', 'Scout', 'Sentinel', 'Sentry',
+    'Shadow', 'Slider', 'Spark', 'Specter', 'Stryker', 'Sundown', 'Tracker', 'Trump', 'Vanguard', 'Vector',
+    'Warden', 'Watchman', 'Wildcard', 'Wraith',
+    // Weather/atmospheric
+    'Arctic', 'Aurora', 'Avalanche', 'Blaze', 'Blizzard', 'Cyclone', 'Ember', 'Frost', 'Gale', 'Glacier',
+    'Hurricane', 'Iceberg', 'Kelvin', 'Lightning', 'Polar', 'Storm', 'Surge', 'Tempest', 'Thunder', 'Tundra',
+    'Twister', 'Typhoon', 'Vortex', 'Zero',
+    // Terrain
+    'Ash', 'Basin', 'Canyon', 'Cliff', 'Crag', 'Crater', 'Cypress', 'Gorge', 'Lava', 'Magma',
+    'Mesa', 'Obsidian', 'Peak', 'Ravine', 'Ridge', 'Slate', 'Spire', 'Summit', 'Tor', 'Valley',
+    'Volcano',
+    // Celestial
+    'Aether', 'Asteroid', 'Astral', 'Comet', 'Cosmic', 'Eclipse', 'Galaxy', 'Horizon', 'Lunar', 'Lyra',
+    'Meteor', 'Nadir', 'Nebula', 'Nova', 'Orbit', 'Orion', 'Phoenix', 'Pulsar', 'Quasar', 'Solar',
+    'Solaris', 'Stellar', 'Supernova', 'Void', 'Zenith',
+    // Tech/Signal
+    'Apex', 'Cipher', 'Flux', 'Neon', 'Prism', 'Pulse', 'Radar', 'Sonic', 'Volt',
+    // Mythic/Legendary
+    'Atlas', 'Chimera', 'Griffin', 'Hydra', 'Oracle', 'Rune', 'Titan', 'Valkyrie',
 ];
 
 function randomChoice(arr) {
@@ -475,16 +510,6 @@ function showUsernameModal() {
     // Always enable button based on current input value
     const nick = app.elements.usernameInput.value.trim();
     app.elements.startBtn.disabled = nick.length === 0;
-    
-    // If user has no saved nickname and hasn't generated one yet,
-    // auto-generate one after a short delay so they can accept or override.
-    if (!app.state.nickname && !localStorage.getItem('rfmp_callsign')) {
-        setTimeout(() => {
-            app.elements.usernameInput.value = generateRandomNickname();
-            // Re-sync enabled state after auto-generation
-            app.elements.startBtn.disabled = app.elements.usernameInput.value.trim().length === 0;
-        }, 300);
-    }
 }
 
 function handleUsernameInput() {
@@ -497,8 +522,7 @@ function handleStartApp() {
     const nick = app.elements.usernameInput.value.trim();
     if (!nick) return;
     app.state.nickname = nick;
-    // Save nickname to localStorage for session persistence
-    localStorage.setItem('rfmp_nickname', nick);
+    // Nickname stored in app.state only (no persistence)
     app.elements.usernameModal.classList.remove('active');
     startApp();
 }
@@ -521,6 +545,7 @@ async function startApp() {
     loadChannels();
     loadNodes();
     loadVersion();
+    initialStatsLoad();
     
     // Get initial stats immediately (don't wait for 30-second interval)
     updateStats();
@@ -626,6 +651,16 @@ function handleWebSocketMessage(data) {
             }
         }
 
+        // Only process messages for the current channel to avoid polluting state
+        if (message.channel !== app.state.currentChannel) {
+            // Update channel metadata (count, unread) but don't add to message list
+            if (message.channel) {
+                incrementUnread(message.channel);
+                updateChannelCount(message.channel);
+            }
+            return;
+        }
+
         // If message lacks author but we might have it on server, try to fetch the stored message
         const ensureAndDisplay = async (msg) => {
             let m = msg;
@@ -667,15 +702,10 @@ function handleWebSocketMessage(data) {
                 removed.forEach(msg => app.state.messageIds.delete(msg.id));
             }
 
-            if (m.channel === app.state.currentChannel) {
-                // Insert at correct position in DOM based on timestamp
-                insertMessageAtPosition(m, insertIndex);
-                updateStats();
-                clearUnread(m.channel);
-            } else {
-                if (m.channel) incrementUnread(m.channel);
-            }
-
+            // Insert at correct position in DOM based on timestamp
+            insertMessageAtPosition(m, insertIndex);
+            updateStats();
+            clearUnread(m.channel);
             updateChannelCount(m.channel);
         };
 
@@ -815,27 +845,34 @@ async function loadChannels() {
             app.state.channels[channel.name] = channel;
             updateChannelCount(channel.name, channel.message_count);
         });
-        // If no persisted order, initialize with most-active (by message_count)
-        const names = Object.keys(app.state.channels);
-        if (!app.state.channelOrder || app.state.channelOrder.length === 0) {
-            names.sort((a, b) => {
-                const ca = app.state.channels[a] && app.state.channels[a].message_count ? app.state.channels[a].message_count : 0;
-                const cb = app.state.channels[b] && app.state.channels[b].message_count ? app.state.channels[b].message_count : 0;
-                return cb - ca;
-            });
-            app.state.channelOrder = names;
-            saveChannelOrder();
+        // If API returns empty list, clear channel state (e.g., after DB wipe)
+        if (channels.length === 0) {
+            app.state.channelOrder = [];
+            app.state.channelUnread = {};
+        } else {
+            // If no persisted order, initialize with most-active (by message_count)
+            const names = Object.keys(app.state.channels);
+            if (!app.state.channelOrder || app.state.channelOrder.length === 0) {
+                names.sort((a, b) => {
+                    const ca = app.state.channels[a] && app.state.channels[a].message_count ? app.state.channels[a].message_count : 0;
+                    const cb = app.state.channels[b] && app.state.channels[b].message_count ? app.state.channels[b].message_count : 0;
+                    return cb - ca;
+                });
+                app.state.channelOrder = names;
+                saveChannelOrder();
+            }
         }
         // Render the sidebar list from the loaded channels
         renderChannels();
     } catch (error) {
         console.error('Failed to load channels:', error);
-        // Ensure UI shows defaults even if channels API fails
+        // Don't render fallback channels on error - show empty list
+        app.state.channels = {};
         renderChannels();
     }
 }
 
-// Load nodes
+// Load nodes - uses same 1-hour window as /status stats.active_nodes
 async function loadNodes() {
     try {
         const nodes = await apiCall('/nodes?active_hours=1', { silent: true });
@@ -843,6 +880,23 @@ async function loadNodes() {
         app.elements.activeNodes.textContent = nodes.length;
     } catch (error) {
         console.error('Failed to load nodes:', error);
+    }
+}
+
+// Also ensure initial stats load uses the same node count
+async function initialStatsLoad() {
+    try {
+        const status = await apiCall('/status', { silent: true });
+        if (status.stats) {
+            app.elements.totalMessages.textContent = status.stats.message_count || 0;
+            app.elements.activeNodes.textContent = status.stats.active_nodes || 0;
+        }
+        if (typeof status.connected_to_kiss === 'boolean') {
+            app.state.radioConnected = status.connected_to_kiss;
+            updateRadioStatus(status.connected_to_kiss);
+        }
+    } catch (error) {
+        console.error('Failed to load initial stats:', error);
     }
 }
 
@@ -1364,9 +1418,8 @@ function toggleSidebar() {
 
 // Theme management
 function initializeTheme() {
-    const savedTheme = localStorage.getItem('rfmp_theme') || 'light';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    updateThemeIcon(savedTheme);
+    document.documentElement.setAttribute('data-theme', 'light');
+    updateThemeIcon('light');
 }
 
 function toggleTheme() {
@@ -1374,7 +1427,6 @@ function toggleTheme() {
     const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
 
     document.documentElement.setAttribute('data-theme', newTheme);
-    localStorage.setItem('rfmp_theme', newTheme);
     updateThemeIcon(newTheme);
 }
 
@@ -1513,7 +1565,7 @@ async function openSettings() {
         themeSelect.addEventListener('change', (e) => {
             const newTheme = e.target.value;
             document.documentElement.setAttribute('data-theme', newTheme);
-            localStorage.setItem('rfmp_theme', newTheme);
+            // Theme stored in DOM attribute only (no persistence)
             updateThemeIcon(newTheme);
         });
     }
@@ -1537,7 +1589,7 @@ function closeSettings() {
 }
 
 function renderSettingsForm(cfg) {
-    const nickname = app.state.nickname || localStorage.getItem('rfmp_nickname') || '';
+    const nickname = app.state.nickname || '';
     const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
     app.elements.settingsBody.innerHTML = SETTINGS_FORM_TEMPLATE(cfg, nickname, currentTheme);
 }
@@ -1572,14 +1624,14 @@ async function saveSettings() {
         cfg.protocol.theme = themeField.value;
     }
     
-    // Save nickname to localStorage for session persistence
+    // Nickname stored in app.state only (no persistence)
     const nicknameField = document.getElementById('cfg-nickname');
     if (nicknameField) {
         const nicknameValue = nicknameField.value.trim();
         if (nicknameValue) {
-            localStorage.setItem('rfmp_nickname', nicknameValue);
+            app.state.nickname = nicknameValue;
         } else {
-            localStorage.removeItem('rfmp_nickname');
+            app.state.nickname = '';
         }
     }
 
