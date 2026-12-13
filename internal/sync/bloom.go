@@ -124,15 +124,20 @@ func (b *BloomFilter) getBit(pos uint32) bool {
 // Formula: m = -n * ln(p) / (ln(2)^2) ≈ 9.6 * n bits
 func ComputeOptimalSize(messageCount int) int {
 	if messageCount <= 0 {
-		return 1024 // 1KB minimum
+		return 512 // 512 byte minimum
 	}
 	bits := int(math.Ceil(9.6 * float64(messageCount)))
 	bytes := (bits + 7) / 8
 	// Round up to power of 2
 	bytes = nextPowerOfTwo(bytes)
-	// Clamp between 1KB and 64KB
-	if bytes < 1024 {
-		bytes = 1024
+	// Clamp between 512 bytes and 64KB.
+	//
+	// The minimum is 512 bytes on purpose: a sync frame carrying one bloom
+	// filter of that size still fits in a single radio frame (modem73 long
+	// frames carry 852 bytes). A sync frame that has to be split over
+	// several radio frames is lost as soon as one of them is missed.
+	if bytes < 512 {
+		bytes = 512
 	}
 	if bytes > 65536 {
 		bytes = 65536

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 
@@ -264,4 +265,10 @@ func reqFromPB(p *pb.Req) (*REQ, error) {
 		MessageIDs:    messageIDs,
 		MissingDeltas: missingDeltas,
 	}, nil
+}
+
+// HashFrameData generates a 32-byte hash of frame data for use as fragment message ID.
+// Returns first 6 bytes of SHA256 hash.
+func HashFrameData(data []byte) [32]byte {
+	return sha256.Sum256(data)
 }

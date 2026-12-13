@@ -7,7 +7,7 @@ network:
     reconnect_interval: 5
     offline_mode: false
 protocol:
-    fragment_threshold: 200
+    fragment_threshold: 800
     payload_encoding: randomxor
 timing:
     base_delay: 0.2

@@ -405,6 +405,34 @@ func (d *Database) GetAllMessageIDs(fromNode string) ([][6]byte, error) {
 	return ids, nil
 }
 
+// GetMessageIDsNewestFirst returns the message IDs for a node, newest
+// first. Used when pushing messages to a peer: the most recent messages
+// are the interesting ones and a large backlog must not starve them.
+func (d *Database) GetMessageIDsNewestFirst(fromNode string) ([][6]byte, error) {
+	rows, err := d.db.Query("SELECT id FROM messages WHERE from_node = ? ORDER BY COALESCE(seq, 0) DESC, received_at DESC", fromNode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids [][6]byte
+	for rows.Next() {
+		var idStr string
+		if err := rows.Scan(&idStr); err != nil {
+			return nil, err
+		}
+		id, err := protocol.IDFromHex(idStr)
+		if err != nil {
+			continue // Skip invalid IDs
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // GetMessagesByIDs returns messages matching the given message IDs.
 func (d *Database) GetMessagesByIDs(ids [][6]byte) ([]*MessageRow, error) {
 	if len(ids) == 0 {
@@ -531,13 +559,13 @@ func (d *Database) GetFilterSize(node string) (int, error) {
 	var size int
 	err := d.db.QueryRow("SELECT filter_size FROM nodes WHERE callsign = ?", node).Scan(&size)
 	if err == sql.ErrNoRows {
-		return 1024, nil // default
+		return 512, nil // default
 	}
 	if err != nil {
-		return 1024, err
+		return 512, err
 	}
 	if size <= 0 {
-		return 1024, nil
+		return 512, nil
 	}
 	return size, nil
 }
@@ -613,11 +641,12 @@ func (d *Database) GetNextTransmission() (map[string]interface{}, error) {
 	defer d.mu.Unlock()
 
 	now := time.Now().Unix()
-	row := d.db.QueryRow(`SELECT id, frame_type, frame_data FROM transmission_queue WHERE status = 'pending' AND scheduled_at <= ? ORDER BY scheduled_at ASC LIMIT 1`, now)
+	row := d.db.QueryRow(`SELECT id, frame_type, frame_data, created_at FROM transmission_queue WHERE status = 'pending' AND scheduled_at <= ? ORDER BY scheduled_at ASC LIMIT 1`, now)
 
 	var id int64
 	var frameType, frameData string
-	err := row.Scan(&id, &frameType, &frameData)
+	var createdAt int64
+	err := row.Scan(&id, &frameType, &frameData, &createdAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -631,6 +660,7 @@ func (d *Database) GetNextTransmission() (map[string]interface{}, error) {
 		"id":         id,
 		"frame_type": frameType,
 		"frame_data": frameData,
+		"created_at": createdAt,
 	}, nil
 }
 
@@ -664,6 +694,71 @@ func (d *Database) CleanupTransmissionQueue() error {
 		slog.Error("cleanup: failed to delete failed items", "err", err)
 	}
 	return nil
+}
+
+// GetNodeLastSeen returns the last time we heard from each known node.
+func (d *Database) GetNodeLastSeen() (map[string]int64, error) {
+	rows, err := d.db.Query("SELECT callsign, last_seen FROM nodes")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	seen := make(map[string]int64)
+	for rows.Next() {
+		var callsign string
+		var lastSeen int64
+		if err := rows.Scan(&callsign, &lastSeen); err != nil {
+			return nil, err
+		}
+		seen[callsign] = lastSeen
+	}
+	return seen, rows.Err()
+}
+
+// RescheduleTransmission pushes a queued transmission further into the
+// future. Used when the channel is busy and a frame has to wait.
+//
+// The status is reset to 'pending': the row was already claimed by the
+// transmission loop, so without this it would never be picked up again.
+func (d *Database) RescheduleTransmission(id int64, delaySeconds float64) error {
+	now := time.Now().Unix()
+	scheduled := now + int64(round64(delaySeconds))
+	if scheduled < now {
+		scheduled = now
+	}
+	_, err := d.db.Exec("UPDATE transmission_queue SET status = 'pending', scheduled_at = ? WHERE id = ?", scheduled, id)
+	return err
+}
+
+// GetKnownNodes returns every callsign we have ever heard from.
+func (d *Database) GetKnownNodes() ([]string, error) {
+	rows, err := d.db.Query("SELECT callsign FROM nodes ORDER BY callsign")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var nodes []string
+	for rows.Next() {
+		var callsign string
+		if err := rows.Scan(&callsign); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, callsign)
+	}
+	return nodes, rows.Err()
+}
+
+// PurgePendingTransmissions drops queued transmissions left over from a
+// previous run. They are stale (often the result of a runaway fragment
+// loop) and would otherwise be transmitted on startup.
+func (d *Database) PurgePendingTransmissions() (int64, error) {
+	res, err := d.db.Exec("DELETE FROM transmission_queue WHERE status IN ('pending', 'transmitting')")
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (d *Database) GetActiveNodes(sinceSec int64) ([]map[string]interface{}, error) {

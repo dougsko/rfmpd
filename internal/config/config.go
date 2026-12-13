@@ -80,8 +80,8 @@ func DefaultConfig() *Config {
 			OfflineMode:       false,
 		},
 		Protocol: ProtocolConfig{
-			FragmentThreshold: 200,
-			PayloadEncoding:   "none",
+			FragmentThreshold: 800,
+			PayloadEncoding:   "randomxor",
 		},
 		Timing: TimingConfig{
 			BaseDelay: 0.2,

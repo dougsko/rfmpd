@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log/slog"
 	"math"
@@ -27,29 +28,104 @@ import (
 )
 
 type Daemon struct {
-	Config       *config.Config
-	ConfigPath   string
-	DB           *storage.Database
-	KISS         *network.KISSClient
-	Timing       *gosync.Timing
-	Fragmenter   *protocol.Fragmenter
-	Logger       *slog.Logger
-	txCh         chan struct{}
-	Encoder      encoding.Encoder
+	Config     *config.Config
+	ConfigPath string
+	DB         *storage.Database
+	KISS       *network.KISSClient
+	Timing     *gosync.Timing
+	Fragmenter *protocol.Fragmenter
+	Logger     *slog.Logger
+	txCh       chan struct{}
+	Encoder    encoding.Encoder
 
-	startTime     time.Time
-	apiServer     APIBroadcaster
-	lastReceived  time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
+	startTime    time.Time
+	apiServer    APIBroadcaster
+	lastReceived time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
+	lastTransmit time.Time // last time a frame was handed to the TNC; keeps frames from bunching up
 
 	// Delta sync state (protected by deltaMu)
-	deltaMu         sync.RWMutex
-	deltaSeq        map[string]uint64              // node -> current delta sequence number
-	expectedDelta   map[string]uint64              // node -> next expected delta seq from each peer
-	cumulativeBF    map[string]*gosync.BloomFilter // node -> cumulative bloom filter
-	deltaHistory    map[string]map[uint64][][]byte // node -> delta_seq -> filter bytes (for REQ fallback)
-	fullSyncCounter int                            // counts SVECs since last full sync
-	fullSyncInterval int                           // send full bloom filter every N SVECs (configurable)
+	deltaMu          sync.RWMutex
+	deltaSeq         map[string]uint64              // node -> current delta sequence number
+	expectedDelta    map[string]uint64              // node -> next expected delta seq from each peer
+	cumulativeBF     map[string]*gosync.BloomFilter // node -> what the PEER knows about this node
+	localBF          map[string]*gosync.BloomFilter // node -> what WE know about this node
+	deltaHistory     map[string]map[uint64][][]byte // node -> delta_seq -> filter bytes (for REQ fallback)
+	fullSyncCounter  int                            // counts SVECs since last full sync
+	fullSyncInterval int                            // send full bloom filter every N SVECs (configurable)
+
+	// Push throttling (protected by pushMu): peer -> message id -> last push
+	// time. Without this a peer that never acknowledges a message makes us
+	// push it again on every sync round, which floods the channel.
+	pushMu      sync.Mutex
+	pushHistory map[string]map[string]*pushRecord
+
+	deferCount int // counts channel deferrals (log rate limiting)
 }
+
+// pushRecord remembers when a message was last pushed to a peer and how
+// many times it was tried.
+type pushRecord struct {
+	last     time.Time
+	attempts int
+}
+
+const (
+	// defaultFilterSize is the canonical bloom filter size (bytes).
+	defaultFilterSize = 1024
+	// emptyFilterSize is the size of the compact "I know this node but hold
+	// none of its messages" filter. It keeps the sync frame small while
+	// still allowing the peer to detect that it is missing messages.
+	emptyFilterSize = 16
+	// pushRetryBase is how long we wait before pushing the same message to
+	// the same peer again. The wait doubles with every attempt so a peer
+	// that is unreachable does not keep the channel busy.
+	pushRetryBase = 2 * time.Minute
+	// pushRetryMax caps the retry wait.
+	pushRetryMax = 15 * time.Minute
+	// pushCheckInterval is how often the messages a peer is missing are
+	// checked. It is independent of the sync interval so a message that
+	// was lost on the air is retried even when the node is otherwise
+	// quiet.
+	pushCheckInterval = 60 * time.Second
+	// maxPushPerRound caps how many messages we push to one peer in a
+	// single sync round. Keep this low: every frame occupies the radio for
+	// about five seconds and the modem cannot receive while it transmits,
+	// so a burst of pushes makes the node deaf to its peer.
+	maxPushPerRound = 3
+	// channelGuardTime is how long we stay quiet after hearing a frame.
+	// The radio is half duplex and the TNC does not carrier sense, so two
+	// nodes that transmit at the same time lose each other's frames. It
+	// also covers the time the modem needs to switch back to receive.
+	channelGuardTime = 9 * time.Second
+	// startupJitter spreads the first heartbeat over this window so two
+	// nodes started at the same time do not broadcast over each other.
+	startupJitter = 30 * time.Second
+	// staleNodeWindow is how long we keep advertising a node we have not
+	// heard from recently. Advertising stale nodes makes the sync frame
+	// (and therefore the airtime) much larger for no benefit.
+	staleNodeWindow = 6 * time.Hour
+	// maxDeferTime is how long a frame may be held back while the channel
+	// is busy. Without a limit the node that transmits the most could keep
+	// the other one off the air forever.
+	maxDeferTime = 30 * time.Second
+	// txFrameTime is how long one radio frame occupies the channel
+	// (modem73 long frame: 4.78s). Frames are not sent back to back so
+	// the modem has time to receive in between.
+	txFrameTime = 7 * time.Second
+	// backlogPushDelay is the extra delay applied to messages that are
+	// pushed to catch a peer up. Live traffic is queued with a much
+	// shorter delay and therefore goes out first.
+	backlogPushDelay = 15 * time.Second
+	// backlogPushSpacing is the gap between two backlog messages so the
+	// catch up traffic leaves room for normal traffic.
+	backlogPushSpacing = 30 * time.Second
+	// liveMessageJitter is the random delay added to a freshly posted
+	// message before it is put on the air.
+	liveMessageJitter = 10 * time.Second
+	// rebroadcastJitter is the random delay added to a message that is
+	// passed on to the rest of the network.
+	rebroadcastJitter = 20 * time.Second
+)
 
 type APIBroadcaster interface {
 	BroadcastMessage(data map[string]interface{})
@@ -98,9 +174,18 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		deltaSeq:         make(map[string]uint64),
 		expectedDelta:    make(map[string]uint64),
 		cumulativeBF:     make(map[string]*gosync.BloomFilter),
+		localBF:          make(map[string]*gosync.BloomFilter),
 		deltaHistory:     make(map[string]map[uint64][][]byte),
 		fullSyncCounter:  0,
 		fullSyncInterval: fullSyncInterval,
+		pushHistory:      make(map[string]map[string]*pushRecord),
+	}
+
+	// Drop anything left in the transmission queue from a previous run.
+	// Stale queue entries (for example the remains of a runaway fragment
+	// loop) would otherwise be transmitted on startup and waste airtime.
+	if purged, err := db.PurgePendingTransmissions(); err == nil && purged > 0 {
+		logger.Info("purged stale queued transmissions", "count", purged)
 	}
 
 	kiss.OnFrame = d.handleReceivedFrame
@@ -139,9 +224,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 
+	// ----- periodic catch up check -----
+	// Runs independently of the sync heartbeat so a message that was lost
+	// on the air is retried even while the node is otherwise quiet.
+	go d.pushLoop(ctx)
+
 	// ----- announce presence -----
-	d.Logger.Info("RFMP daemon started, broadcasting SVEC")
-	go d.broadcastSVEC()
+	// The first heartbeat is delayed by a random amount so two nodes that
+	// start at the same time do not broadcast over each other.
+	firstDelay := d.channelPhase() + d.Timing.CalculateRandomDelay(startupJitter)
+	d.Logger.Info("RFMP daemon started, broadcasting SVEC", "delay_sec", firstDelay.Seconds())
+	go d.broadcastSVEC(firstDelay)
 	<-ctx.Done()
 	d.DB.Close()
 	return nil
@@ -151,25 +244,34 @@ func (d *Daemon) handleReceivedFrame(info []byte) {
 	// Unwrap payload encoding if present (auto-detect raw vs encoded frames)
 	payload := d.unwrapPayload(info)
 	if payload == nil {
-		d.Logger.Debug("Failed to unwrap payload")
+		d.Logger.Debug("Failed to unwrap payload", "len", len(info))
 		return
 	}
 
 	frame, err := protocol.Decode(payload)
 	if err != nil {
-		d.Logger.Debug("Failed to decode frame", "error", err)
+		d.Logger.Debug("Failed to decode frame", "error", err, "payload_len", len(payload))
 		return
 	}
 
 	switch f := frame.(type) {
 	case *protocol.MSG:
+		d.Logger.Debug("Received frame", "type", "MSG", "from", f.FromNode, "id", protocol.IDToHex(f.ID))
 		d.handleMSG(f)
 	case *protocol.FRAG:
+		d.Logger.Debug("Received frame", "type", "FRAG", "msg_id", protocol.IDToHex(f.MessageID),
+			"idx", f.Idx, "total", f.Total, "len", len(f.Data))
 		d.handleFRAG(f)
 	case *protocol.SVEC:
+		d.Logger.Debug("Received frame", "type", "SVEC", "from", f.FromNode,
+			"full", len(f.BloomFull), "delta", len(f.BloomDelta))
 		d.handleSVEC(f)
 	case *protocol.REQ:
+		d.Logger.Debug("Received frame", "type", "REQ", "from", f.FromNode, "target", f.TargetNode,
+			"ids", len(f.MessageIDs), "gaps", len(f.MissingDeltas))
 		d.handleREQ(f)
+	default:
+		d.Logger.Debug("Received frame", "type", fmt.Sprintf("%T", frame))
 	}
 }
 
@@ -218,7 +320,9 @@ func (d *Daemon) handleMSG(msg *protocol.MSG) {
 		return
 	}
 
-	delay := d.Timing.CalculateRebroadcastDelay()
+	// Spread the rebroadcast out. A quick rebroadcast would go right back
+	// over the air while the sender is still finishing its own frame.
+	delay := d.Timing.CalculateRebroadcastDelay() + d.Timing.CalculateRandomDelay(rebroadcastJitter)
 	frags := d.Fragmenter.FragmentMessage(msg)
 	if len(frags) > 0 {
 		for i, frag := range frags {
@@ -260,9 +364,28 @@ func (d *Daemon) handleFRAG(frag *protocol.FRAG) {
 
 	d.DB.SaveFragment(msgIDHex, frag.Idx, frag.Total, frag.Data)
 
-	_, reassembled := d.Fragmenter.AddFragment(frag)
+	_, reassembled := d.Fragmenter.AddFragmentGeneric(frag)
 	if reassembled != nil {
-		d.handleMSG(reassembled)
+		// The reassembled data may carry a payload encoding header
+		// (e.g. randomxor). Unwrap it before decoding the frame.
+		payload := d.unwrapPayload(reassembled)
+		if payload == nil {
+			d.Logger.Debug("Failed to unwrap reassembled fragment payload")
+			return
+		}
+		frame, err := protocol.Decode(payload)
+		if err != nil {
+			d.Logger.Debug("Failed to decode reassembled fragment frame", "error", err)
+			return
+		}
+		switch f := frame.(type) {
+		case *protocol.MSG:
+			d.handleMSG(f)
+		case *protocol.SVEC:
+			d.handleSVEC(f)
+		case *protocol.REQ:
+			d.handleREQ(f)
+		}
 	}
 }
 
@@ -273,19 +396,16 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 
 	// Process full bloom filters (periodic full sync)
 	for node, bloomB64 := range svec.BloomFull {
-		if node == d.fullCallsign() {
-			continue // They're reporting our messages, not actionable
-		}
-
+		// Process bloom filters for ALL nodes including our own callsign.
+		// The bloom filter represents what the remote peer knows about that node.
+		// If the remote is missing messages we have, we push them.
 		d.processFullBloomFilter(svec.FromNode, node, bloomB64)
 	}
 
 	// Process delta bloom filters (incremental sync)
 	for node, deltaB64 := range svec.BloomDelta {
-		if node == d.fullCallsign() {
-			continue
-		}
-
+		// Process delta bloom filters for ALL nodes including our own callsign.
+		// This allows the remote to inform us of new messages they've received for nodes we track.
 		deltaSeq := svec.DeltaSeq[node]
 		d.processDeltaBloomFilter(svec.FromNode, node, deltaB64, deltaSeq)
 	}
@@ -293,19 +413,27 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 
 // processFullBloomFilter handles a full bloom filter from a remote peer.
 func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
-	ourIDs, err := d.DB.GetAllMessageIDs(node)
-	if err != nil || len(ourIDs) == 0 {
-		return
-	}
-
 	bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
 	if err != nil {
 		d.Logger.Warn("failed to decode full bloom filter", "node", node, "err", err)
 		return
 	}
+	if len(bloomBytes) == 0 {
+		// An empty filter means "I know this node but hold none of its
+		// messages". Use a small zeroed filter so the membership test works
+		// (a zero length filter would divide by zero when hashing).
+		bloomBytes = make([]byte, emptyFilterSize)
+	}
 
 	remoteBloom := gosync.NewBloomFilter(len(bloomBytes))
 	remoteBloom.FromBytes(bloomBytes)
+
+	// Newest first: a big backlog must not starve recent messages.
+	ourIDs, err := d.DB.GetMessageIDsNewestFirst(node)
+	if err != nil {
+		d.Logger.Warn("failed to get message IDs for node", "node", node, "err", err)
+		return
+	}
 
 	// Find messages we have that remote doesn't
 	var missingIDs [][6]byte
@@ -316,18 +444,34 @@ func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
 	}
 
 	if len(missingIDs) > 0 {
-		d.Logger.Debug("found messages remote is missing (full)", "node", node, "count", len(missingIDs))
-		d.requestMissingMessages(fromPeer, node, missingIDs)
+		d.Logger.Debug("found messages remote is missing", "node", node, "count", len(missingIDs), "peer", fromPeer)
+		d.pushMessagesForIDs(fromPeer, node, missingIDs)
 	}
 
-	// Initialize/reset cumulative filter and expected delta sequence
+	// The cumulative filter tracks what the REMOTE knows about this node.
+	// It uses the size the peer used so incoming deltas can be merged into
+	// it (the merge requires identical sizes).
+	filterSize := remoteBloom.SizeBytes()
+	if filterSize <= 0 {
+		filterSize = defaultFilterSize
+	}
+	if stored, err := d.DB.GetFilterSize(node); err == nil && stored != filterSize {
+		d.DB.SetFilterSize(node, filterSize)
+	}
+
 	d.deltaMu.Lock()
-	d.cumulativeBF[node] = remoteBloom
+	cumBF, ok := d.cumulativeBF[node]
+	if !ok || cumBF.SizeBytes() != filterSize {
+		cumBF = gosync.NewBloomFilter(filterSize)
+		d.cumulativeBF[node] = cumBF
+	}
+	if remoteBloom.SizeBytes() == cumBF.SizeBytes() {
+		cumBF.Merge(remoteBloom)
+	}
 	d.expectedDelta[node] = 1 // Next delta we expect is 1
 	d.deltaMu.Unlock()
 }
 
-// processDeltaBloomFilter handles a delta bloom filter from a remote peer.
 func (d *Daemon) processDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaSeq uint64) {
 	d.deltaMu.Lock()
 	expectedSeq := d.expectedDelta[node]
@@ -344,6 +488,18 @@ func (d *Daemon) processDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaS
 	if deltaSeq < expectedSeq {
 		// Stale delta, ignore
 		d.Logger.Debug("received stale delta", "node", node, "got", deltaSeq, "expected", expectedSeq)
+		return
+	}
+
+	if expectedSeq == 0 {
+		// We never received a full filter from this peer (it was probably
+		// lost). Accept this delta as the new baseline instead of asking
+		// for deltas that were never sent.
+		d.Logger.Debug("no baseline for node, accepting delta", "node", node, "seq", deltaSeq)
+		d.mergeDeltaBloomFilter(fromPeer, node, deltaB64)
+		d.deltaMu.Lock()
+		d.expectedDelta[node] = deltaSeq + 1
+		d.deltaMu.Unlock()
 		return
 	}
 
@@ -383,10 +539,16 @@ func (d *Daemon) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 	}
 	d.deltaMu.Unlock()
 
-	// Check if filter sizes match before merging
+	// Check if filter sizes match before merging. The peer may have grown
+	// its filter, so rebuild the cumulative at the new size instead of
+	// dropping the delta.
 	if cumBF.SizeBytes() != deltaBF.SizeBytes() {
-		d.Logger.Warn("bloom filter size mismatch, skipping merge", "node", node, "cum_size", cumBF.SizeBytes(), "delta_size", deltaBF.SizeBytes())
-		return
+		d.Logger.Debug("bloom filter size changed, rebuilding cumulative", "node", node,
+			"cum_size", cumBF.SizeBytes(), "delta_size", deltaBF.SizeBytes())
+		cumBF = gosync.NewBloomFilter(deltaBF.SizeBytes())
+		d.deltaMu.Lock()
+		d.cumulativeBF[node] = cumBF
+		d.deltaMu.Unlock()
 	}
 
 	cumBF.Merge(deltaBF)
@@ -395,10 +557,99 @@ func (d *Daemon) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 	d.processFullBloomFilter(fromPeer, node, base64.StdEncoding.EncodeToString(cumBF.ToBytes()))
 }
 
+// pushLoop periodically checks whether a peer is missing messages we hold
+// and pushes them.
+func (d *Daemon) pushLoop(ctx context.Context) {
+	ticker := time.NewTicker(pushCheckInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d.pushMissingToPeers()
+		}
+	}
+}
+
+// pushMissingToPeers compares the messages we hold with what each peer is
+// known to have and pushes whatever the peer is missing.
+//
+// This runs on every sync round instead of only when a bloom filter
+// arrives. A peer that holds none of our messages has nothing new to
+// report, so without this check we would only ever push the first batch.
+//
+// NOTE: the cumulative filter is tracked per node, not per peer. That is
+// fine for a point to point link (one peer) but a node with several peers
+// would need one filter per peer.
+func (d *Daemon) pushMissingToPeers() {
+	known, err := d.DB.GetKnownNodes()
+	if err != nil {
+		return
+	}
+
+	clock, err := d.DB.GetVectorClock()
+	if err != nil {
+		return
+	}
+
+	// Only push to peers we heard from recently. Pushing to a node that
+	// is long gone just wastes airtime.
+	lastSeen, err := d.DB.GetNodeLastSeen()
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-staleNodeWindow).Unix()
+
+	for _, peer := range known {
+		if peer == d.fullCallsign() {
+			continue
+		}
+		if seen, ok := lastSeen[peer]; ok && seen < cutoff {
+			continue
+		}
+		for node := range clock {
+			// Skip if the node in question is the same as the peer. We don't
+			// push messages for our own node to ourselves, and we certainly
+			// don't push messages the peer originally sent us back to them.
+			// The peer already has their own messages; we only push messages
+			// WE authored (node == our callsign) that they are missing.
+			if node == peer {
+				continue
+			}
+
+			d.deltaMu.RLock()
+			cumBF, ok := d.cumulativeBF[node]
+			d.deltaMu.RUnlock()
+			if !ok || cumBF == nil {
+				// We do not know yet what this peer has.
+				continue
+			}
+
+			ourIDs, err := d.DB.GetMessageIDsNewestFirst(node)
+			if err != nil || len(ourIDs) == 0 {
+				continue
+			}
+
+			var missingIDs [][6]byte
+			for _, id := range ourIDs {
+				if !cumBF.Test(id[:]) {
+					missingIDs = append(missingIDs, id)
+				}
+			}
+			if len(missingIDs) > 0 {
+				d.Logger.Debug("peer is missing messages", "peer", peer, "node", node, "count", len(missingIDs))
+				d.pushMessagesForIDs(peer, node, missingIDs)
+			}
+		}
+	}
+}
+
 // requestMissingDeltas sends a REQ frame asking for missing delta sequence ranges.
 func (d *Daemon) requestMissingDeltas(fromPeer, node string, startSeq, endSeq uint64) {
 	req := &protocol.REQ{
-		FromNode: d.fullCallsign(),
+		FromNode:   d.fullCallsign(),
 		TargetNode: node,
 		MissingDeltas: []protocol.DeltaGap{
 			{Node: node, StartSeq: startSeq, EndSeq: endSeq},
@@ -434,40 +685,110 @@ func (d *Daemon) requestMissingMessages(fromNode, targetNode string, messageIDs 
 }
 
 // pushMessagesForIDs sends specific messages by ID to a target node.
+//
+// The messages are queued as MSG frames; the transmission loop takes care of
+// fragmenting them if they are too large for a single radio frame. That
+// keeps a single fragmentation path and avoids nested fragments.
+//
+// Pushes are throttled: a message is not pushed to the same peer again
+// within pushRetryInterval. Without the throttle a peer that never
+// acknowledges the message makes us re-push it on every sync round, which
+// floods the channel with the same fragments forever.
 func (d *Daemon) pushMessagesForIDs(toNode, fromNode string, messageIDs [][6]byte) {
 	msgs, err := d.DB.GetMessagesByIDs(messageIDs)
 	if err != nil || len(msgs) == 0 {
 		return
 	}
 
-	d.Logger.Debug("pushing messages by ID", "target", fromNode, "count", len(msgs), "to", toNode)
-
+	// GetMessagesByIDs returns the rows in table order, not in the order
+	// they were requested. Restore the requested order (newest first) so
+	// recent messages are not starved by an old backlog.
+	byID := make(map[string]*storage.MessageRow, len(msgs))
 	for _, msg := range msgs {
+		byID[msg.ID] = msg
+	}
+	ordered := make([]*storage.MessageRow, 0, len(msgs))
+	for _, id := range messageIDs {
+		if msg, ok := byID[protocol.IDToHex(id)]; ok {
+			ordered = append(ordered, msg)
+		}
+	}
+	msgs = ordered
+
+	now := time.Now()
+
+	d.pushMu.Lock()
+	hist, ok := d.pushHistory[toNode]
+	if !ok {
+		hist = make(map[string]*pushRecord)
+		d.pushHistory[toNode] = hist
+	}
+	for id, rec := range hist {
+		if now.Sub(rec.last) > pushRetryMax {
+			delete(hist, id)
+		}
+	}
+
+	var toPush []*storage.MessageRow
+	for _, msg := range msgs {
+		if rec, pushed := hist[msg.ID]; pushed {
+			// Back off exponentially between attempts.
+			wait := pushRetryBase
+			for i := 1; i < rec.attempts; i++ {
+				wait *= 2
+				if wait > pushRetryMax {
+					wait = pushRetryMax
+					break
+				}
+			}
+			if now.Sub(rec.last) < wait {
+				continue
+			}
+		}
+		toPush = append(toPush, msg)
+		if len(toPush) >= maxPushPerRound {
+			break
+		}
+	}
+	d.pushMu.Unlock()
+
+	if len(toPush) == 0 {
+		return
+	}
+
+	d.Logger.Info("pushing messages to peer", "peer", toNode, "node", fromNode, "count", len(toPush))
+
+	for i, msg := range toPush {
 		msgFrame := d.messageRowToFrame(msg)
 		if msgFrame == nil {
 			continue
 		}
 
-		delay := d.Timing.CalculateRebroadcastDelay()
-		frags := d.Fragmenter.FragmentMessage(msgFrame)
-		if len(frags) > 0 {
-			for i, frag := range frags {
-				fragData, err := json.Marshal(frag.ToDict())
-				if err != nil {
-					d.Logger.Error("failed to marshal fragment", "err", err)
-					continue
-				}
-				fragDelay := d.Timing.CalculateFragmentDelay(i, len(frags))
-				d.NotifyTransmission("FRAG", string(fragData), delay.Seconds()+fragDelay.Seconds())
-			}
-		} else {
-			frameData, err := json.Marshal(msgFrame.ToDict())
-			if err != nil {
-				d.Logger.Error("failed to marshal message frame", "err", err)
-				continue
-			}
-			d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
+		frameData, err := json.Marshal(msgFrame.ToDict())
+		if err != nil {
+			d.Logger.Error("failed to marshal message frame", "err", err)
+			continue
 		}
+
+		// Backlog messages wait longer than live traffic and are spread out
+		// over time. A catch up burst would otherwise fill the channel and
+		// collide with the peer (there is no carrier sensing on the radio).
+		delay := backlogPushDelay + time.Duration(i)*backlogPushSpacing +
+			d.Timing.CalculateRebroadcastDelay()
+		if err := d.NotifyTransmission("MSG", string(frameData), delay.Seconds()); err != nil {
+			d.Logger.Error("failed to queue message for push", "err", err)
+			continue
+		}
+
+		d.pushMu.Lock()
+		rec, ok := d.pushHistory[toNode][msg.ID]
+		if !ok {
+			rec = &pushRecord{}
+			d.pushHistory[toNode][msg.ID] = rec
+		}
+		rec.last = now
+		rec.attempts++
+		d.pushMu.Unlock()
 	}
 }
 
@@ -603,6 +924,76 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 			}
 			encoded = wrapped
 		}
+
+		// Fragment large frames (not just MSG).
+		//
+		// A FRAG frame is already a fragment: re-fragmenting it would
+		// produce nested fragments that the peer can never reassemble, and
+		// every queued fragment would spawn two more fragments forever.
+		if _, isFrag := frame.(*protocol.FRAG); !isFrag {
+			msgID := [6]byte{}
+			if msgFrame, ok := frame.(*protocol.MSG); ok {
+				msgID = msgFrame.ID
+			} else {
+				// For non-MSG frames, generate a fragment ID with high bit set
+				// to avoid collision with MSG IDs. Use a hash of the frame data.
+				hash := protocol.HashFrameData(encoded)
+				copy(msgID[:], hash[:6])
+				msgID[0] |= 0x80 // Mark as non-MSG fragment
+			}
+
+			frags := d.Fragmenter.FragmentFrame(msgID, encoded)
+			if len(frags) > 0 {
+				for i, frag := range frags {
+					fragData, _ := json.Marshal(frag.ToDict())
+					delay := d.Timing.CalculateFragmentDelay(i, len(frags))
+					d.NotifyTransmission("FRAG", string(fragData), delay.Seconds())
+				}
+				d.DB.MarkTransmitted(id)
+				d.Timing.RecordTransmission()
+				continue
+			}
+		}
+
+		// Channel discipline: the radio is half duplex and the TNC does not
+		// carrier sense. If we heard a frame very recently the other node
+		// is on the air, so wait for the channel to go quiet instead of
+		// talking over it (both frames would be lost).
+		createdAt, _ := item["created_at"].(int64)
+		waitedTooLong := createdAt > 0 && time.Since(time.Unix(createdAt, 0)) > maxDeferTime
+
+		// Keep one frame on the air at a time. The radio frame takes about
+		// five seconds and the modem cannot receive while it transmits, so
+		// sending the next frame straight away would just blind us.
+		if !d.lastTransmit.IsZero() {
+			since := time.Since(d.lastTransmit)
+			if since < txFrameTime && !waitedTooLong {
+				wait := txFrameTime - since
+				if err := d.DB.RescheduleTransmission(id, wait.Seconds()); err != nil {
+					d.Logger.Error("failed to defer transmission", "err", err)
+				}
+				continue
+			}
+		}
+
+		if !d.lastReceived.IsZero() && !waitedTooLong {
+			since := time.Since(d.lastReceived)
+			if since < channelGuardTime {
+				wait := channelGuardTime - since
+				wait += d.Timing.CalculateRandomDelay(2 * time.Second)
+				// The transmission loop retries every second, so only log
+				// every now and then to keep the log readable.
+				d.deferCount++
+				if d.deferCount%10 == 1 {
+					d.Logger.Debug("channel busy, deferring transmission", "wait_sec", wait.Seconds())
+				}
+				if err := d.DB.RescheduleTransmission(id, wait.Seconds()); err != nil {
+					d.Logger.Error("failed to defer transmission", "err", err)
+				}
+				continue
+			}
+		}
+
 		if err := d.KISS.SendFrame(encoded); err != nil {
 			d.DB.MarkTransmissionFailed(id, 3)
 			time.Sleep(1 * time.Second)
@@ -611,6 +1002,7 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 
 		d.DB.MarkTransmitted(id)
 		d.Timing.RecordTransmission()
+		d.lastTransmit = time.Now()
 
 		// Mark the message as transmitted if this was a MSG frame
 		if frameType == "MSG" {
@@ -655,7 +1047,14 @@ func (d *Daemon) syncLoop(ctx context.Context) {
 			// which case we start at base and only back off on later ticks.
 			activity := d.lastReceived.After(lastSync)
 
-			d.broadcastSVEC()
+			// Spread the heartbeat over a slice of the sync interval, offset
+			// by this node's own phase, so both nodes do not send their
+			// heartbeat at the same moment.
+			d.broadcastSVEC(d.channelPhase() + d.Timing.CalculateRandomDelay(interval/2))
+
+			// NOTE: the catch up push runs in its own loop (pushLoop). Doing
+			// it here as well would double the traffic on the air.
+
 			lastSync = time.Now()
 
 			if activity {
@@ -681,7 +1080,7 @@ func (d *Daemon) syncLoop(ctx context.Context) {
 	}
 }
 
-func (d *Daemon) broadcastSVEC() {
+func (d *Daemon) broadcastSVEC(delay time.Duration) {
 	clock, err := d.DB.GetVectorClock()
 	if err != nil {
 		return
@@ -696,22 +1095,72 @@ func (d *Daemon) broadcastSVEC() {
 	// Build bloom filters (full or delta) for message ID-based sync
 	bloomFull, bloomDelta, deltaSeq := d.computeBloomFilters(clock, sendFull)
 
-	svec := &protocol.SVEC{
-		FromNode:    d.fullCallsign(),
-		BloomFull:   bloomFull,
-		BloomDelta:  bloomDelta,
-		DeltaSeq:    deltaSeq,
+	// One SVEC per node. A sync frame that carries every node's filter is
+	// too big for a single radio frame and is then lost as soon as one of
+	// the radio frames is missed. Per node frames stay small enough to go
+	// out in one piece.
+	nodes := make(map[string]bool)
+	for node := range bloomFull {
+		nodes[node] = true
+	}
+	for node := range bloomDelta {
+		nodes[node] = true
 	}
 
-	frameData, err2 := json.Marshal(svec.ToDict())
-	if err2 != nil {
-		d.Logger.Error("failed to marshal SVEC", "err", err2)
-		return
+	if len(nodes) == 0 {
+		svec := &protocol.SVEC{FromNode: d.fullCallsign()}
+		if err := d.queueSVEC(svec, delay); err != nil {
+			d.Logger.Error("failed to queue SVEC", "err", err)
+		}
+	} else {
+		i := 0
+		for node := range nodes {
+			svec := &protocol.SVEC{FromNode: d.fullCallsign()}
+			if b, ok := bloomFull[node]; ok {
+				svec.BloomFull = map[string]string{node: b}
+			}
+			if b, ok := bloomDelta[node]; ok {
+				svec.BloomDelta = map[string]string{node: b}
+			}
+			if seq, ok := deltaSeq[node]; ok {
+				svec.DeltaSeq = map[string]uint64{node: seq}
+			}
+			// Stagger the frames by one radio frame so they do not pile up
+			// in the TNC buffer.
+			step := time.Duration(i) * d.Timing.CalculateFragmentDelay(0, 2)
+			if err := d.queueSVEC(svec, delay+step); err != nil {
+				d.Logger.Error("failed to queue SVEC", "err", err)
+			}
+			i++
+		}
 	}
-	delay := d.Timing.CalculateSyncDelay()
-	d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
 
 	d.fullSyncCounter++
+}
+
+// channelPhase returns a per node offset (up to one minute) derived from
+// the callsign.
+//
+// The radio is half duplex and there is no carrier sensing, so two nodes
+// that send their heartbeat at the same moment talk over each other and
+// both frames are lost. Giving every node its own phase spreads the
+// heartbeats out over time.
+func (d *Daemon) channelPhase() time.Duration {
+	h := fnv.New32a()
+	h.Write([]byte(d.fullCallsign()))
+	// Knuth's multiplicative hash spreads neighbouring callsigns (K3DEP-1
+	// and K3DEP-2 for example) over the whole minute.
+	mixed := (h.Sum32() * 2654435761) % 60
+	return time.Duration(mixed) * time.Second
+}
+
+// queueSVEC marshals and queues a sync frame for transmission.
+func (d *Daemon) queueSVEC(svec *protocol.SVEC, delay time.Duration) error {
+	frameData, err := json.Marshal(svec.ToDict())
+	if err != nil {
+		return err
+	}
+	return d.NotifyTransmission("SVEC", string(frameData), delay.Seconds())
 }
 
 // computeBloomFilters builds bloom filters for each node's message IDs.
@@ -724,25 +1173,69 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 	bloomDelta := make(map[string]string)
 	deltaSeq := make(map[string]uint64)
 
+	// Report on every node we know about: the nodes in the vector clock
+	// plus the nodes we have ever heard from. Reporting a node we hold no
+	// messages for is what lets the peer discover that it is missing those
+	// messages (and push them back to us).
+	//
+	// Nodes we have not heard from for a long time are skipped: they would
+	// each add a full bloom filter to the sync frame, which costs a lot of
+	// airtime for messages nobody is waiting for any more.
+	nodes := make(map[string]bool, len(clock))
 	for node := range clock {
+		nodes[node] = true
+	}
+	if known, err := d.DB.GetKnownNodes(); err == nil {
+		for _, node := range known {
+			nodes[node] = true
+		}
+	}
+	lastSeen, err := d.DB.GetNodeLastSeen()
+	if err == nil {
+		cutoff := time.Now().Add(-staleNodeWindow).Unix()
+		for node := range nodes {
+			if seen, ok := lastSeen[node]; ok && seen < cutoff {
+				delete(nodes, node)
+			}
+		}
+	}
+
+	for node := range nodes {
 		if node == d.fullCallsign() {
 			continue // Don't report our own bloom filter
 		}
 
-		// Get optimal filter size from DB (adaptive sizing)
-		filterSize, err := d.DB.GetFilterSize(node)
-		if err != nil || filterSize <= 0 {
-			filterSize = 1024
+		ids, err := d.DB.GetAllMessageIDs(node)
+		if err != nil {
+			continue
 		}
 
-		ids, err := d.DB.GetAllMessageIDs(node)
-		if err != nil || len(ids) == 0 {
+		// Filter size is derived from the message count so it is the same
+		// on both ends (the filter is merged with a filter the peer sent).
+		filterSize := gosync.ComputeOptimalSize(len(ids))
+		if stored, err := d.DB.GetFilterSize(node); err == nil && stored != filterSize {
+			d.DB.SetFilterSize(node, filterSize)
+		}
+
+		d.deltaMu.Lock()
+		_, known := d.localBF[node]
+		firstTime := !known
+		d.deltaMu.Unlock()
+
+		if len(ids) == 0 {
+			// We know this node but hold none of its messages. Advertise an
+			// empty filter once (on the first exchange after startup) so the
+			// peer can see that it is missing our messages for that node.
+			if firstTime {
+				bloomFull[node] = base64.StdEncoding.EncodeToString(make([]byte, emptyFilterSize))
+				d.Logger.Debug("sent empty bloom filter", "node", node)
+			}
 			continue
 		}
 
 		// Check if filter needs resizing (adaptive sizing)
 		d.deltaMu.RLock()
-		bf, ok := d.cumulativeBF[node]
+		bf, ok := d.localBF[node]
 		d.deltaMu.RUnlock()
 		if ok && bf.ShouldResize(len(ids)) {
 			newSize := gosync.ComputeOptimalSize(len(ids))
@@ -753,26 +1246,33 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 			}
 		}
 
-		// Build or get cumulative bloom filter
+		// Build (or refresh) OUR cumulative bloom filter for this node. This
+		// is what we advertise to peers, so it must contain every message ID
+		// we hold for this node.
 		d.deltaMu.Lock()
-		cumBF, ok := d.cumulativeBF[node]
-		if !ok || cumBF.SizeBytes() != filterSize {
-			cumBF = gosync.NewBloomFilter(filterSize)
-			for _, id := range ids {
-				cumBF.Add(id[:])
-			}
-			d.cumulativeBF[node] = cumBF
+		localBF, ok := d.localBF[node]
+		if !ok || localBF.SizeBytes() != filterSize {
+			localBF = gosync.NewBloomFilter(filterSize)
+			d.localBF[node] = localBF
+		}
+		for _, id := range ids {
+			localBF.Add(id[:])
 		}
 		d.deltaMu.Unlock()
 
-		if sendFull {
+		// If this is the first time we're building a bloom filter for this node
+		// (e.g., after a restart), send a full bloom filter so the remote peer
+		// learns about ALL our messages for this node, not just new ones.
+		effectiveSendFull := sendFull || firstTime
+
+		if effectiveSendFull {
 			// Full sync: send complete filter, reset delta sequence
-			bloomFull[node] = base64.StdEncoding.EncodeToString(cumBF.ToBytes())
+			bloomFull[node] = base64.StdEncoding.EncodeToString(localBF.ToBytes())
 			d.deltaMu.Lock()
 			d.deltaSeq[node] = 0
 			deltaSeq[node] = 0
 			d.deltaMu.Unlock()
-			d.Logger.Debug("sent full bloom filter", "node", node, "size", filterSize, "msg_count", len(ids))
+			d.Logger.Debug("sent full bloom filter", "node", node, "size", filterSize, "msg_count", len(ids), "first_time", firstTime)
 		} else {
 			// Delta sync: compute new messages since last delta
 			lastDeltaSeq, _ := d.DB.GetLastDeltaSeq(node)
@@ -823,14 +1323,10 @@ func (d *Daemon) computeBloomFilters(clock map[string]int, sendFull bool) (
 				d.deltaMu.Unlock()
 
 				d.Logger.Debug("sent delta bloom filter", "node", node, "seq", d.deltaSeq[node], "new_msgs", len(newIDs))
-			} else {
-				// No new messages, still increment sequence for tracking
-				d.deltaMu.Lock()
-				d.deltaSeq[node]++
-				deltaSeq[node] = d.deltaSeq[node]
-				d.deltaMu.Unlock()
-				d.DB.SetLastDeltaSeq(node, d.deltaSeq[node])
 			}
+			// No new messages: do NOT bump the delta sequence. The sequence
+			// has to stay contiguous, otherwise the peer sees a gap on the
+			// next real delta and asks for deltas that were never sent.
 		}
 	}
 
@@ -884,14 +1380,14 @@ func (d *Daemon) SendMessage(channel, body string, replyTo *string, author *stri
 	}
 
 	msgData := map[string]interface{}{
-		"id":            msgIDHex,
-		"from_node":     fromNode,
-		"author":        authorVal,
-		"timestamp":     ts,
-		"channel":       channel,
-		"reply_to":      replyToVal,
-		"body":          body,
-		"raw_frame":     "",
+		"id":        msgIDHex,
+		"from_node": fromNode,
+		"author":    authorVal,
+		"timestamp": ts,
+		"channel":   channel,
+		"reply_to":  replyToVal,
+		"body":      body,
+		"raw_frame": "",
 	}
 
 	_, seq, err := d.DB.SaveMessageWithSeq(msgData, fromNode)
@@ -928,7 +1424,11 @@ func (d *Daemon) SendMessage(channel, body string, replyTo *string, author *stri
 		}
 	} else {
 		frameData, _ := json.Marshal(msg.ToDict())
-		delay := d.Timing.CalculateDelay()
+		// A random delay keeps two nodes that post a message at the same
+		// moment from transmitting on top of each other. There is no
+		// carrier sensing on the radio, so the only way to avoid a
+		// collision is to spread the transmissions out.
+		delay := d.Timing.CalculateDelay() + d.Timing.CalculateRandomDelay(liveMessageJitter)
 		d.NotifyTransmission("MSG", string(frameData), delay.Seconds())
 	}
 
@@ -1080,7 +1580,7 @@ func (d *Daemon) GetLatestRelease() *api.ReleaseInfo {
 	if arch == "arm" {
 		arch = "armv7"
 	}
-	
+
 	downloadURL := ""
 	for _, asset := range release.Assets {
 		if strings.Contains(asset.BrowserDownloadURL, arch) {
@@ -1196,7 +1696,6 @@ func (d *Daemon) UpdateToLatestRelease() error {
 
 	return nil
 }
-
 
 func (d *Daemon) GetDB() interface{} {
 	return d.DB

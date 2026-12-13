@@ -86,7 +86,12 @@ func NewFragmenter(threshold int) *Fragmenter {
 }
 
 func (f *Fragmenter) FragmentMessage(msg *MSG) []*FRAG {
-	encoded := EncodeMsgRaw(msg)
+	return f.FragmentFrame(msg.ID, EncodeMsgRaw(msg))
+}
+
+// FragmentFrame fragments any encoded frame bytes into FRAG frames.
+// Uses a special message ID with the high bit set to distinguish from MSG fragments.
+func (f *Fragmenter) FragmentFrame(messageID [6]byte, encoded []byte) []*FRAG {
 	if len(encoded) <= f.Threshold {
 		return nil
 	}
@@ -102,13 +107,30 @@ func (f *Fragmenter) FragmentMessage(msg *MSG) []*FRAG {
 			end = len(encoded)
 		}
 		frags = append(frags, &FRAG{
-			MessageID: msg.ID,
+			MessageID: messageID,
 			Idx:       i,
 			Total:     totalFragments,
 			Data:      encoded[start:end],
 		})
 	}
 	return frags
+}
+
+// ReassembleFrame reassembles a frame from its fragments.
+// Returns the reassembled frame bytes, or nil if incomplete.
+func (f *Fragmenter) ReassembleFrame(messageID [6]byte, totalFragments int, fragments map[int][]byte) []byte {
+	if len(fragments) != totalFragments {
+		return nil
+	}
+	var result []byte
+	for i := 0; i < totalFragments; i++ {
+		data, ok := fragments[i]
+		if !ok {
+			return nil
+		}
+		result = append(result, data...)
+	}
+	return result
 }
 
 func (f *Fragmenter) AddFragment(frag *FRAG) (isNew bool, reassembled *MSG) {
@@ -136,6 +158,38 @@ func (f *Fragmenter) AddFragment(frag *FRAG) (isNew bool, reassembled *MSG) {
 				delete(f.Collectors, key)
 				return isNew, msg
 			}
+		}
+	}
+
+	return isNew, nil
+}
+
+// AddFragmentGeneric adds a fragment and reassembles any frame type.
+// Returns the reassembled raw frame data (nil if incomplete).
+// The caller is responsible for unwrapping any payload encoding and
+// decoding the frame.
+func (f *Fragmenter) AddFragmentGeneric(frag *FRAG) (isNew bool, reassembled []byte) {
+	if frag.Total > MaxFragments {
+		return false, nil
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	key := IDToHex(frag.MessageID)
+	collector, ok := f.Collectors[key]
+	if !ok {
+		collector = NewFragmentCollector(frag.MessageID, frag.Total)
+		f.Collectors[key] = collector
+	}
+
+	isNew = collector.AddFragment(frag)
+
+	if collector.IsComplete() {
+		data := collector.Reassemble()
+		if data != nil {
+			delete(f.Collectors, key)
+			return isNew, data
 		}
 	}
 

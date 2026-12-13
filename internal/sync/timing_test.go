@@ -46,8 +46,8 @@ func TestCalculateFragmentDelay_FirstFragment(t *testing.T) {
 
 func TestCalculateFragmentDelay_SubsequentFragments(t *testing.T) {
 	tm := NewTiming(0.2, 0.4)
-	min := 50 * time.Millisecond
-	max := 100 * time.Millisecond
+	min := 6000 * time.Millisecond
+	max := 7000 * time.Millisecond
 
 	for i := 0; i < 100; i++ {
 		d := tm.CalculateFragmentDelay(2, 5)

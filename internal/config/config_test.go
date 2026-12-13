@@ -34,8 +34,8 @@ network:
 	if !cfg.Network.OfflineMode {
 		t.Error("expected offline_mode true")
 	}
-	if cfg.Protocol.FragmentThreshold != 200 {
-		t.Errorf("expected default threshold 200, got %d", cfg.Protocol.FragmentThreshold)
+	if cfg.Protocol.FragmentThreshold != 800 {
+		t.Errorf("expected default threshold 800, got %d", cfg.Protocol.FragmentThreshold)
 	}
 	if cfg.LoadedFrom != f.Name() {
 		t.Errorf("expected LoadedFrom=%s, got %s", f.Name(), cfg.LoadedFrom)
