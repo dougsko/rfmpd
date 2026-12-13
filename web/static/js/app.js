@@ -521,6 +521,9 @@ async function startApp() {
     loadChannels();
     loadNodes();
     loadVersion();
+    
+    // Get initial stats immediately (don't wait for 30-second interval)
+    updateStats();
 
     // Refresh data periodically
     setInterval(updateStats, 30000); // Every 30 seconds
