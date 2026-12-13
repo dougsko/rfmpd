@@ -909,8 +909,8 @@ body {
 /* Large Desktop */
 @media (min-width: 1200px) {
     .app-container {
-        max-width: 1200px;
-        margin: 0 auto;
+        max-width: none;
+        margin: 0;
     }
 }
 
