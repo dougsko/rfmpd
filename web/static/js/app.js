@@ -496,7 +496,24 @@ const randomNicknames = [
 ];
 
 function randomChoice(arr) {
-    return arr[Math.floor(Math.random() * arr.length)];
+    if (!arr.length) return undefined;
+    if (arr.length === 1) return arr[0];
+
+    // Create a bitmask covering the range [0, arr.length - 1]
+    const maxIndex = arr.length - 1;
+    const bitsNeeded = Math.ceil(Math.log2(arr.length));
+    const mask = (1 << bitsNeeded) - 1;
+
+    const buffer = new Uint32Array(1);
+    let randomIndex;
+
+    // Rejection sampling prevents bias toward lower indices
+    do {
+        crypto.getRandomValues(buffer);
+        randomIndex = buffer[0] & mask;
+    } while (randomIndex > maxIndex);
+
+    return arr[randomIndex];
 }
 
 function generateRandomNickname() {
