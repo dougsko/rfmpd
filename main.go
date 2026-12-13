@@ -22,6 +22,15 @@ import (
 
 var version = "dev"
 
+// BuildCommit is set via ldflags at build time to include git commit hash
+var BuildCommit = "dev"
+
+func init() {
+    if BuildCommit != "" && BuildCommit != "dev" {
+        version = BuildCommit
+    }
+}
+
 //go:embed web
 var embeddedWeb embed.FS
 

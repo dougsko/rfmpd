@@ -101,13 +101,17 @@ jobs:
         with:
           go-version: '1.22'
 
+      - name: Get git commit
+        id: git
+        run: echo "commit=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
       - name: Build release binaries
         run: |
           mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/rfmpd-linux-amd64 .
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o dist/rfmpd-linux-arm64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o dist/rfmpd-darwin-amd64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o dist/rfmpd-darwin-arm64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-X main.BuildCommit=${{ steps.git.outputs.commit }}" -o dist/rfmpd-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-X main.BuildCommit=${{ steps.git.outputs.commit }}" -o dist/rfmpd-linux-arm64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-X main.BuildCommit=${{ steps.git.outputs.commit }}" -o dist/rfmpd-darwin-amd64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-X main.BuildCommit=${{ steps.git.outputs.commit }}" -o dist/rfmpd-darwin-arm64 .
 
       - name: Create release
         uses: softprops/action-gh-release@v1
