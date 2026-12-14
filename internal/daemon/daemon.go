@@ -194,7 +194,13 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		logger.Info("purged stale queued transmissions", "count", purged)
 	}
 
-	kiss.OnFrame = d.handleReceivedFrame
+	frameCh := make(chan []byte, 100)
+	kiss.SetFrameChannel(frameCh)
+	go func() {
+		for frame := range frameCh {
+			d.handleReceivedFrame(frame)
+		}
+	}()
 	return d, nil
 }
 

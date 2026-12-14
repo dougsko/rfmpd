@@ -16,13 +16,13 @@ type KISSClient struct {
 	Callsign          string
 	SSID              int
 
-	conn      net.Conn
-	connected bool
-	mu        sync.RWMutex
-	kiss      *KISSProtocol
-	logger    *slog.Logger
-
-	OnFrame func([]byte)
+	conn       net.Conn
+	connected  bool
+	mu         sync.RWMutex
+	kiss       *KISSProtocol
+	logger     *slog.Logger
+	frameCh    chan []byte
+	frameChMu  sync.Mutex
 }
 
 func NewKISSClient(host string, port int, callsign string, ssid int, reconnectInterval time.Duration, logger *slog.Logger) *KISSClient {
@@ -41,6 +41,12 @@ func (kc *KISSClient) IsConnected() bool {
 	kc.mu.RLock()
 	defer kc.mu.RUnlock()
 	return kc.connected
+}
+
+func (kc *KISSClient) SetFrameChannel(ch chan []byte) {
+	kc.frameChMu.Lock()
+	defer kc.frameChMu.Unlock()
+	kc.frameCh = ch
 }
 
 func (kc *KISSClient) Run(ctx context.Context) {
@@ -125,8 +131,20 @@ func (kc *KISSClient) receiveLoop(ctx context.Context) {
 		frames := kc.kiss.DecodeFrames(buf[:n])
 		for _, frame := range frames {
 			ax25Frame := DecodeAX25Frame(frame.Data)
-			if ax25Frame != nil && ax25Frame.Control == 0x03 && ax25Frame.PID == 0xF0 && kc.OnFrame != nil {
-				kc.OnFrame(ax25Frame.Info)
+			if ax25Frame != nil && ax25Frame.Control == 0x03 && ax25Frame.PID == 0xF0 {
+				kc.frameChMu.Lock()
+				ch := kc.frameCh
+				kc.frameChMu.Unlock()
+				if ch != nil {
+					select {
+					case ch <- ax25Frame.Info:
+					case <-ctx.Done():
+						return
+					default:
+						// channel full - log warning, drop frame
+						kc.logger.Warn("KISS frame channel full, dropping frame")
+					}
+				}
 			}
 		}
 	}
