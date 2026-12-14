@@ -55,16 +55,21 @@ type StorageConfig struct {
 }
 
 type APIConfig struct {
-	Host        string   `yaml:"host" json:"host"`
-	Port        int      `yaml:"port" json:"port"`
-	CORSOrigins []string `yaml:"cors_origins" json:"cors_origins"`
+	Host string `yaml:"host" json:"host"`
+	Port int    `yaml:"port" json:"port"`
+	// CORSOrigins is always set to ["*"] and cannot be configured
 }
 
 type LoggingConfig struct {
 	Level       string `yaml:"level" json:"level"`
 	File        string `yaml:"file" json:"file,omitempty"`
-	MaxSize     int    `yaml:"max_size" json:"max_size"`
+	MaxSize     int    `yaml:"max_size" json:"max_size"`     // in MB
 	BackupCount int    `yaml:"backup_count" json:"backup_count"`
+}
+
+// maxSizeBytes returns the max log file size in bytes (converting from MB config)
+func (c *LoggingConfig) MaxSizeBytes() int64 {
+	return int64(c.MaxSize) * 1024 * 1024
 }
 
 func DefaultConfig() *Config {
@@ -80,30 +85,28 @@ func DefaultConfig() *Config {
 			OfflineMode:       false,
 		},
 		Protocol: ProtocolConfig{
-			FragmentThreshold: 800,
-			PayloadEncoding:   "randomxor",
+			FragmentThreshold: 200,
+			PayloadEncoding:   "none",
 		},
 		Timing: TimingConfig{
 			BaseDelay: 0.2,
 			Jitter:    0.4,
 		},
 		Sync: SyncConfig{
-			SyncInterval: 60,
-			MaxInterval:  120, // 2 minutes max
+			SyncInterval:    60,
+			MaxInterval:     120, // 2 minutes max
+			FullSyncInterval: 60,
 		},
 		Storage: StorageConfig{
-			DatabasePath: "/var/lib/rfmpd/messages.db",
+			DatabasePath: "./rfmpd/messages.db",
 		},
 		API: APIConfig{
 			Host: "0.0.0.0",
 			Port: 8080,
-			CORSOrigins: []string{
-				"*",
-			},
 		},
 		Logging: LoggingConfig{
 			Level:       "INFO",
-			MaxSize:     10485760,
+			MaxSize:     10, // MB
 			BackupCount: 5,
 		},
 	}
