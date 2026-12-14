@@ -82,7 +82,7 @@ func main() {
 		}
 		logFile := &rotatingWriter{
 			path:        cfg.Logging.File,
-			maxSize:     int64(cfg.Logging.MaxSize),
+			maxSize:     cfg.Logging.MaxSizeBytes(),
 			backupCount: cfg.Logging.BackupCount,
 		}
 		logWriter = io.MultiWriter(os.Stderr, logFile)
@@ -112,7 +112,7 @@ func main() {
 	d.ConfigPath = *configPath
 
 	webContent, _ := fs.Sub(embeddedWeb, "web")
-	server := api.NewServer(d, cfg.API.CORSOrigins, webContent, logger, version)
+	server := api.NewServer(d, []string{"*"}, webContent, logger, version)
 	d.SetAPIServer(server)
 
 	ctx, cancel := context.WithCancel(context.Background())

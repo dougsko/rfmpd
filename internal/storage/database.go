@@ -12,6 +12,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+var _ Store = (*Database)(nil)
+
 type Database struct {
 	db       *sql.DB
 	mu       sync.Mutex
@@ -203,7 +205,7 @@ func (d *Database) SaveMessage(msg map[string]interface{}) (bool, error) {
 	}
 
 	d.updateChannelStats(msg["channel"].(string), msg["from_node"].(string))
-	d.updateNodeStats(msg["from_node"].(string), "message")
+	d.UpdateNodeStats(msg["from_node"].(string), "message")
 	return true, nil
 }
 
@@ -229,7 +231,7 @@ func (d *Database) SaveMessageWithSeq(msg map[string]interface{}, fromNode strin
 	}
 
 	d.updateChannelStats(msg["channel"].(string), fromNode)
-	d.updateNodeStats(fromNode, "message")
+	d.UpdateNodeStats(fromNode, "message")
 	return true, nextSeq, nil
 }
 
@@ -840,7 +842,7 @@ func (d *Database) updateChannelStats(channel, fromNode string) {
 	}
 }
 
-func (d *Database) updateNodeStats(callsign, eventType string) {
+func (d *Database) UpdateNodeStats(callsign, eventType string) {
 	now := time.Now().Unix()
 	var err error
 	switch eventType {
@@ -923,7 +925,7 @@ func (d *Database) UpdateUserStats(username string) {
 
 // UpdateNodeSync updates sync-specific stats for a node
 func (d *Database) UpdateNodeSync(callsign string) {
-	d.updateNodeStats(callsign, "sync")
+	d.UpdateNodeStats(callsign, "sync")
 }
 
 // Channel creation

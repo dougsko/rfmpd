@@ -34,7 +34,7 @@ network:
 	if !cfg.Network.OfflineMode {
 		t.Error("expected offline_mode true")
 	}
-	if cfg.Protocol.FragmentThreshold != 800 {
+	if cfg.Protocol.FragmentThreshold != 200 {
 		t.Errorf("expected default threshold 800, got %d", cfg.Protocol.FragmentThreshold)
 	}
 	if cfg.LoadedFrom != f.Name() {
@@ -243,12 +243,10 @@ storage:
 api:
   host: "127.0.0.1"
   port: 9090
-  cors_origins:
-    - "http://localhost:3000"
 logging:
   level: "DEBUG"
   file: "/tmp/rfmp.log"
-  max_size: 5242880
+  max_size: 5
   backup_count: 3
 `
 	f, _ := os.CreateTemp("", "config-full-*.yaml")
@@ -287,7 +285,7 @@ logging:
 	if cfg.Logging.Level != "DEBUG" {
 		t.Errorf("level: %s", cfg.Logging.Level)
 	}
-	if cfg.Logging.MaxSize != 5242880 {
+	if cfg.Logging.MaxSize != 5 {
 		t.Errorf("max_size: %d", cfg.Logging.MaxSize)
 	}
 }

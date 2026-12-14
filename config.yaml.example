@@ -29,11 +29,10 @@ storage:
 api:
   host: "0.0.0.0"          # API bind address
   port: 8080               # API port
-  cors_origins:            # Allowed CORS origins for web UI
-    - "*"
+  # cors_origins is always set to ["*"] and cannot be changed
 
 logging:
   level: "INFO"            # Log level (DEBUG, INFO, WARNING, ERROR)
   file: "./rfmpd/rfmpd.log"  # Log file location
-  max_size: 10485760       # Max log file size in bytes (10MB)
+  max_size: 10             # Max log file size in MB (10MB)
   backup_count: 5          # Number of backup log files to keep

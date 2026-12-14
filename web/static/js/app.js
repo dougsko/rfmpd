@@ -20,6 +20,9 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname, theme) => {
     const network = cfg.network || {};
     const sync = cfg.sync || {};
     const logging = cfg.logging || {};
+    const protocol = cfg.protocol || {};
+    const timing = cfg.timing || {};
+    const storage = cfg.storage || {};
 
     return `
         <div class="settings-form">
@@ -40,6 +43,19 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname, theme) => {
                 <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
             </div>
             <div class="settings-group">
+                <h3>Storage</h3>
+                <label>Database Path<input type="text" id="cfg-db-path" value="${escapeHtml(storage.database_path || './rfmpd/messages.db')}"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Protocol</h3>
+                <label>Fragment Threshold (bytes)<input type="number" id="cfg-fragment-threshold" value="${protocol.fragment_threshold || 200}" min="1"></label>
+            </div>
+            <div class="settings-group">
+                <h3>Timing</h3>
+                <label>Base Delay (sec)<input type="number" step="0.1" id="cfg-base-delay" value="${timing.base_delay || 0.2}" min="0"></label>
+                <label>Jitter (sec)<input type="number" step="0.1" id="cfg-jitter" value="${timing.jitter || 0.4}" min="0"></label>
+            </div>
+            <div class="settings-group">
                 <h3>Logging</h3>
                 <label>Level
                     <select id="cfg-log-level">
@@ -49,6 +65,9 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname, theme) => {
                         <option value="error" ${logging.level === 'error' ? 'selected' : ''}>error</option>
                     </select>
                 </label>
+                <label>Log File<input type="text" id="cfg-log-file" value="${escapeHtml(logging.file || '')}"></label>
+                <label>Max Size (MB)<input type="number" id="cfg-log-max-size" value="${(logging.max_size / 1048576) || 10}" min="1"></label>
+                <label>Backup Count<input type="number" id="cfg-log-backup-count" value="${logging.backup_count || 5}" min="0"></label>
             </div>
             <div class="settings-group">
                 <h3>Payload Encoding</h3>
@@ -1624,8 +1643,22 @@ async function saveSettings() {
             sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
             sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 600
         },
+        storage: {
+            database_path: document.getElementById('cfg-db-path').value.trim() || './rfmpd/messages.db'
+        },
+        protocol: {
+            fragment_threshold: parseInt(document.getElementById('cfg-fragment-threshold').value) || 200,
+            payload_encoding: document.getElementById('cfg-encoding').value
+        },
+        timing: {
+            base_delay: parseFloat(document.getElementById('cfg-base-delay').value) || 0.2,
+            jitter: parseFloat(document.getElementById('cfg-jitter').value) || 0.4
+        },
         logging: {
-            level: document.getElementById('cfg-log-level').value
+            level: document.getElementById('cfg-log-level').value,
+            file: document.getElementById('cfg-log-file').value.trim() || '',
+            max_size: (parseInt(document.getElementById('cfg-log-max-size').value) || 10) * 1048576,
+            backup_count: parseInt(document.getElementById('cfg-log-backup-count').value) || 5
         },
         protocol: {
             payload_encoding: document.getElementById('cfg-encoding').value
