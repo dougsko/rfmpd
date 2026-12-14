@@ -67,6 +67,13 @@ type Daemon struct {
 	deferCount int // counts channel deferrals (log rate limiting)
 }
 
+// pushRecord remembers when a message was last pushed to a peer and how
+// many times it was tried.
+type pushRecord struct {
+	last     time.Time
+	attempts int
+}
+
 const (
 	// defaultFilterSize is the canonical bloom filter size (bytes).
 	defaultFilterSize = 1024
