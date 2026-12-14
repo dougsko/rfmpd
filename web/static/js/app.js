@@ -44,11 +44,11 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname, theme) => {
             </div>
             <div class="settings-group">
                 <h3>Storage</h3>
-                <label>Database Path<input type="text" id="cfg-db-path" value="${escapeHtml(storage.database_path || './rfmpd/messages.db')}"></label>
+                <label>Database Path<input type="text" id="cfg-db-path" value="${escapeHtml(storage.database_path || '/var/lib/rfmpd/messages.db')}"></label>
             </div>
             <div class="settings-group">
                 <h3>Protocol</h3>
-                <label>Fragment Threshold (bytes)<input type="number" id="cfg-fragment-threshold" value="${protocol.fragment_threshold || 200}" min="1"></label>
+                <label>Fragment Threshold (bytes)<input type="number" id="cfg-fragment-threshold" value="${protocol.fragment_threshold || 800}" min="1"></label>
             </div>
             <div class="settings-group">
                 <h3>Timing</h3>
@@ -1647,7 +1647,7 @@ async function saveSettings() {
             database_path: document.getElementById('cfg-db-path').value.trim() || './rfmpd/messages.db'
         },
         protocol: {
-            fragment_threshold: parseInt(document.getElementById('cfg-fragment-threshold').value) || 200,
+            fragment_threshold: parseInt(document.getElementById('cfg-fragment-threshold').value) || 800,
             payload_encoding: document.getElementById('cfg-encoding').value
         },
         timing: {
@@ -1659,9 +1659,6 @@ async function saveSettings() {
             file: document.getElementById('cfg-log-file').value.trim() || '',
             max_size: (parseInt(document.getElementById('cfg-log-max-size').value) || 10) * 1048576,
             backup_count: parseInt(document.getElementById('cfg-log-backup-count').value) || 5
-        },
-        protocol: {
-            payload_encoding: document.getElementById('cfg-encoding').value
         }
     };
     

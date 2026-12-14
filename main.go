@@ -112,7 +112,7 @@ func main() {
 	d.ConfigPath = *configPath
 
 	webContent, _ := fs.Sub(embeddedWeb, "web")
-	server := api.NewServer(d, []string{"*"}, webContent, logger, version)
+	server := api.NewServer(d, cfg.API.CORSOrigins, webContent, logger, version)
 	d.SetAPIServer(server)
 
 	ctx, cancel := context.WithCancel(context.Background())
