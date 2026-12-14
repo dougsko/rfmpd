@@ -59,6 +59,11 @@ type Daemon struct {
 	pushMu      sync.Mutex
 	pushHistory map[string]map[string]*pushRecord
 
+	// Convergence tracking: peer -> last time we received a bloom filter from them
+	// Used to detect convergence and skip unnecessary pushes.
+	convergenceMu sync.Mutex
+	lastBloomRx   map[string]time.Time // peer -> last bloom filter received
+
 	deferCount int // counts channel deferrals (log rate limiting)
 }
 
@@ -179,6 +184,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		fullSyncCounter:  0,
 		fullSyncInterval: fullSyncInterval,
 		pushHistory:      make(map[string]map[string]*pushRecord),
+		lastBloomRx:    make(map[string]time.Time),
 	}
 
 	// Drop anything left in the transmission queue from a previous run.
@@ -413,6 +419,9 @@ func (d *Daemon) handleSVEC(svec *protocol.SVEC) {
 
 // processFullBloomFilter handles a full bloom filter from a remote peer.
 func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
+	d.convergenceMu.Lock()
+	d.lastBloomRx[fromPeer] = time.Now()
+	d.convergenceMu.Unlock()
 	bloomBytes, err := base64.StdEncoding.DecodeString(bloomB64)
 	if err != nil {
 		d.Logger.Warn("failed to decode full bloom filter", "node", node, "err", err)
@@ -473,6 +482,10 @@ func (d *Daemon) processFullBloomFilter(fromPeer, node, bloomB64 string) {
 }
 
 func (d *Daemon) processDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaSeq uint64) {
+	d.convergenceMu.Lock()
+	d.lastBloomRx[fromPeer] = time.Now()
+	d.convergenceMu.Unlock()
+
 	d.deltaMu.Lock()
 	expectedSeq := d.expectedDelta[node]
 	d.deltaMu.Unlock()
@@ -609,6 +622,32 @@ func (d *Daemon) pushMissingToPeers() {
 		if seen, ok := lastSeen[peer]; ok && seen < cutoff {
 			continue
 		}
+
+		// Convergence check: if we received a bloom filter from this peer
+		// recently (within 2 sync intervals) and we haven't pushed
+		// anything recently, assume converged and skip to save airtime.
+		d.convergenceMu.Lock()
+		lastBloom, ok := d.lastBloomRx[peer]
+		d.convergenceMu.Unlock()
+		if ok && time.Since(lastBloom) < 2*time.Minute {
+			d.pushMu.Lock()
+			hist, pushed := d.pushHistory[peer]
+			d.pushMu.Unlock()
+			recentPush := false
+			if pushed {
+				for _, rec := range hist {
+					if time.Since(rec.last) < 2*time.Minute {
+						recentPush = true
+						break
+					}
+				}
+			}
+			if !recentPush {
+				d.Logger.Debug("peer converged, skipping push", "peer", peer)
+				continue
+			}
+		}
+
 		for node := range clock {
 			// Skip if the node in question is the same as the peer. We don't
 			// push messages for our own node to ourselves, and we certainly
