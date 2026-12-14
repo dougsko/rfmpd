@@ -37,6 +37,7 @@ type Daemon struct {
 	Logger     *slog.Logger
 	txCh       chan struct{}
 	Encoder    encoding.Encoder
+	frameCh    chan []byte
 
 	startTime    time.Time
 	apiServer    APIBroadcaster
@@ -194,13 +195,8 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		logger.Info("purged stale queued transmissions", "count", purged)
 	}
 
-	frameCh := make(chan []byte, 100)
-	kiss.SetFrameChannel(frameCh)
-	go func() {
-		for frame := range frameCh {
-			d.handleReceivedFrame(frame)
-		}
-	}()
+	d.frameCh = make(chan []byte, 100)
+	kiss.SetFrameChannel(d.frameCh)
 	return d, nil
 }
 
@@ -215,6 +211,22 @@ func (d *Daemon) NotifyTransmission(frameType, frameData string, delaySeconds fl
 	return nil
 }
 func (d *Daemon) Run(ctx context.Context) error {
+	// Frame consumer goroutine: receives frames from KISS client and processes them.
+	// Tied to the daemon context so it shuts down cleanly.
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case frame, ok := <-d.frameCh:
+				if !ok {
+					return // channel closed
+				}
+				d.handleReceivedFrame(frame)
+			}
+		}
+	}()
+
 	if !d.Config.Network.OfflineMode {
 		go d.KISS.Run(ctx)
 	}
@@ -247,7 +259,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	firstDelay := d.channelPhase() + d.Timing.CalculateRandomDelay(startupJitter)
 	d.Logger.Info("RFMP daemon started, broadcasting SVEC", "delay_sec", firstDelay.Seconds())
 	go d.broadcastSVEC(firstDelay)
+
 	<-ctx.Done()
+	// Close frame channel to unblock any pending receives and allow
+	// the frame consumer goroutine to exit cleanly.
+	close(d.frameCh)
 	d.DB.Close()
 	return nil
 }
