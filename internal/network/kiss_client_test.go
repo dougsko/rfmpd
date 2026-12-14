@@ -76,6 +76,9 @@ func TestKISSClient_SendFrame(t *testing.T) {
 	ln, port := startMockKISSTNC(t)
 	defer ln.Close()
 
+	// Channel to receive the payload from the mock server for verification
+	received := make(chan []byte, 1)
+
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -83,11 +86,13 @@ func TestKISSClient_SendFrame(t *testing.T) {
 		}
 		defer conn.Close()
 		buf := make([]byte, 4096)
-		n, _ := conn.Read(buf)
-		// We can't easily synchronize without mutex, so just check length
-		if n > 0 {
-			// data was received
+		n, err := conn.Read(buf)
+		if err != nil || n == 0 {
+			return
 		}
+		// Extract the info field from the KISS frame
+		// Simple approach: just pass the raw bytes for verification
+		received <- buf[:n]
 	}()
 
 	logger := slog.Default()
@@ -102,7 +107,14 @@ func TestKISSClient_SendFrame(t *testing.T) {
 		t.Fatalf("SendFrame: %v", err)
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case data := <-received:
+		if len(data) == 0 {
+			t.Fatal("expected non-zero payload received")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timeout waiting for frame to be received")
+	}
 }
 
 func TestKISSClient_SendFrame_NotConnected(t *testing.T) {

@@ -261,9 +261,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.broadcastSVEC(firstDelay)
 
 	<-ctx.Done()
-	// Close frame channel to unblock any pending receives and allow
-	// the frame consumer goroutine to exit cleanly.
-	close(d.frameCh)
+	// Don't close d.frameCh here; both the KISS receiveLoop and this
+	// consumer observe ctx.Done() and exit cleanly. Closing would race
+	// with receiveLoop's send and panic.
 	d.DB.Close()
 	return nil
 }
