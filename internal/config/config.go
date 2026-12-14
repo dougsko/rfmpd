@@ -1,6 +1,7 @@
 package config
 
 import (
+	"time"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ type Config struct {
 	Storage  StorageConfig  `yaml:"storage" json:"storage"`
 	API      APIConfig      `yaml:"api" json:"api"`
 	Logging  LoggingConfig  `yaml:"logging" json:"logging"`
+	Daemon   DaemonConfig   `yaml:"daemon" json:"daemon"`
 
 	LoadedFrom string `yaml:"-" json:"-"`
 }
@@ -57,7 +59,6 @@ type StorageConfig struct {
 type APIConfig struct {
 	Host string `yaml:"host" json:"host"`
 	Port int    `yaml:"port" json:"port"`
-	// CORSOrigins is always set to ["*"] and cannot be configured
 }
 
 type LoggingConfig struct {
@@ -67,9 +68,74 @@ type LoggingConfig struct {
 	BackupCount int    `yaml:"backup_count" json:"backup_count"`
 }
 
-// maxSizeBytes returns the max log file size in bytes (converting from MB config)
 func (c *LoggingConfig) MaxSizeBytes() int64 {
 	return int64(c.MaxSize) * 1024 * 1024
+}
+
+type DaemonConfig struct {
+	PushRetryBase      time.Duration `yaml:"-" default:"2m"`
+	PushRetryMax       time.Duration `yaml:"-" default:"15m"`
+	PushCheckInterval  time.Duration `yaml:"-" default:"60s"`
+	MaxPushPerRound    int           `yaml:"-" default:"3"`
+	BacklogPushDelay   time.Duration `yaml:"-" default:"15s"`
+	BacklogPushSpacing time.Duration `yaml:"-" default:"30s"`
+	LiveMessageJitter  time.Duration `yaml:"-" default:"10s"`
+	RebroadcastJitter  time.Duration `yaml:"-" default:"20s"`
+	ChannelGuardTime   time.Duration `yaml:"-" default:"9s"`
+	MaxDeferTime       time.Duration `yaml:"-" default:"30s"`
+	TxFrameTime        time.Duration `yaml:"-" default:"7s"`
+	StartupJitter      time.Duration `yaml:"-" default:"30s"`
+	StaleNodeWindow    time.Duration `yaml:"-" default:"6h"`
+	DefaultFilterSize  int           `yaml:"-" default:"1024"`
+	EmptyFilterSize    int           `yaml:"-" default:"16"`
+}
+
+func (c *DaemonConfig) SetDefaults() {
+	if c.PushRetryBase == 0 {
+		c.PushRetryBase = 2 * time.Minute
+	}
+	if c.PushRetryMax == 0 {
+		c.PushRetryMax = 15 * time.Minute
+	}
+	if c.PushCheckInterval == 0 {
+		c.PushCheckInterval = 60 * time.Second
+	}
+	if c.MaxPushPerRound == 0 {
+		c.MaxPushPerRound = 3
+	}
+	if c.BacklogPushDelay == 0 {
+		c.BacklogPushDelay = 15 * time.Second
+	}
+	if c.BacklogPushSpacing == 0 {
+		c.BacklogPushSpacing = 30 * time.Second
+	}
+	if c.LiveMessageJitter == 0 {
+		c.LiveMessageJitter = 10 * time.Second
+	}
+	if c.RebroadcastJitter == 0 {
+		c.RebroadcastJitter = 20 * time.Second
+	}
+	if c.ChannelGuardTime == 0 {
+		c.ChannelGuardTime = 9 * time.Second
+	}
+	if c.MaxDeferTime == 0 {
+		c.MaxDeferTime = 30 * time.Second
+	}
+	if c.TxFrameTime == 0 {
+		c.TxFrameTime = 7 * time.Second
+	}
+	if c.StartupJitter == 0 {
+		c.StartupJitter = 30 * time.Second
+	}
+	if c.StaleNodeWindow == 0 {
+		c.StaleNodeWindow = 6 * time.Hour
+	}
+	if c.DefaultFilterSize == 0 {
+		c.DefaultFilterSize = 1024
+	}
+	if c.EmptyFilterSize == 0 {
+		c.EmptyFilterSize = 16
+	}
 }
 
 func DefaultConfig() *Config {
@@ -109,6 +175,7 @@ func DefaultConfig() *Config {
 			MaxSize:     10, // MB
 			BackupCount: 5,
 		},
+		Daemon: DaemonConfig{},
 	}
 }
 
