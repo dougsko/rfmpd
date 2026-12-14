@@ -37,7 +37,6 @@ const SETTINGS_FORM_TEMPLATE = (cfg, nickname, theme) => {
             <div class="settings-group">
                 <h3>Sync</h3>
                 <label>Sync Interval (sec)<input type="number" id="cfg-sync-interval" value="${sync.sync_interval || 60}" min="5"></label>
-                <label>Sync Interval Min (sec)<input type="number" id="cfg-sync-interval-min" value="${sync.sync_interval_min || 30}" min="1"></label>
                 <label>Sync Interval Max (sec)<input type="number" id="cfg-sync-interval-max" value="${sync.sync_interval_max || 600}" min="5"></label>
             </div>
             <div class="settings-group">
@@ -1623,7 +1622,6 @@ async function saveSettings() {
         },
         sync: {
             sync_interval: parseInt(document.getElementById('cfg-sync-interval').value) || 60,
-            sync_interval_min: parseInt(document.getElementById('cfg-sync-interval-min').value) || 30,
             sync_interval_max: parseInt(document.getElementById('cfg-sync-interval-max').value) || 600
         },
         logging: {

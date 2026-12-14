@@ -1053,7 +1053,7 @@ func (d *Daemon) transmissionLoop(ctx context.Context) {
 }
 
 // syncLoop periodically broadcasts SVEC (the vector-clock heartbeat). It
-// implements a received-activity-only exponential backoff: when no messages
+// implements a received-activity-only linear backoff: when no messages
 // have been heard since the previous tick, the interval doubles (capped at
 // 10 minutes). As soon as any inbound message arrives, the interval resets
 // to the configured base cadence. Outbound chatter alone does NOT prevent
