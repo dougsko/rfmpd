@@ -21,7 +21,7 @@ import (
 // management, and peer state tracking.
 type SyncEngine struct {
 	cfg          *config.Config
-	db           *storage.Database
+	db           storage.Store
 	timing       *gosync.Timing
 	logger       *slog.Logger
 	fullCallsign func() string
@@ -30,6 +30,7 @@ type SyncEngine struct {
 	syncState    *SyncState
 	pushState    *PushState
 	convergence  *ConvergenceState
+	pushManager  *PushManager
 	activityMu   sync.RWMutex
 	lastReceived time.Time
 }
@@ -37,7 +38,7 @@ type SyncEngine struct {
 // NewSyncEngine creates a new SyncEngine with the given dependencies.
 func NewSyncEngine(
 	cfg *config.Config,
-	db *storage.Database,
+	db storage.Store,
 	timing *gosync.Timing,
 	logger *slog.Logger,
 	fullCallsign func() string,
@@ -56,7 +57,8 @@ func NewSyncEngine(
 		fullCallsign: fullCallsign,
 		frameTx:      frameTx,
 		syncState: &SyncState{
-			cumulativeBF:     make(map[string]*gosync.BloomFilter),
+			mu:               &sync.RWMutex{},
+			cumulativeBF:     make(map[string]map[string]*gosync.BloomFilter),
 			deltaHistory:     make(map[string]map[uint64][][]byte),
 			localBF:          make(map[string]*gosync.BloomFilter),
 			deltaSeq:         make(map[string]uint64),
@@ -65,12 +67,18 @@ func NewSyncEngine(
 			fullSyncInterval: fullSyncInterval,
 		},
 		pushState: &PushState{
+			mu:          &sync.Mutex{},
 			pushHistory: make(map[string]map[string]*pushRecord),
 		},
 		convergence: &ConvergenceState{
+			mu:          &sync.Mutex{},
 			lastBloomRx: make(map[string]time.Time),
 		},
 	}
+	se.pushManager = NewPushManager(
+		cfg, db, timing, logger, fullCallsign, frameTx,
+		se.syncState, se.convergence, se.pushState,
+	)
 	return se
 }
 
@@ -103,7 +111,7 @@ func (se *SyncEngine) syncIntervals() (time.Duration, time.Duration) {
 
 // Start runs the sync and periodic catch-up loops until the context is cancelled.
 func (se *SyncEngine) Start(ctx context.Context) {
-	go se.pushLoop(ctx)
+	go se.pushManager.Start(ctx)
 	baseInterval, maxInterval := se.syncIntervals()
 	interval := baseInterval
 	lastSync := time.Now()
@@ -147,19 +155,6 @@ func (se *SyncEngine) Start(ctx context.Context) {
 				interval = next
 			}
 			ticker.Reset(interval)
-		}
-	}
-}
-
-func (se *SyncEngine) pushLoop(ctx context.Context) {
-	ticker := time.NewTicker(pushCheckInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			se.pushMissingToPeers()
 		}
 	}
 }
@@ -431,7 +426,7 @@ func (se *SyncEngine) ProcessFullBloomFilter(fromPeer, node, bloomB64 string) {
 
 	if len(missingIDs) > 0 {
 		se.logger.Debug("found messages remote is missing", "node", node, "count", len(missingIDs), "peer", fromPeer)
-		se.pushMessagesForIDs(fromPeer, node, missingIDs)
+		se.pushManager.pushMessagesForIDs(fromPeer, node, missingIDs)
 	}
 
 	// The cumulative filter tracks what the REMOTE knows about this node.
@@ -446,10 +441,15 @@ func (se *SyncEngine) ProcessFullBloomFilter(fromPeer, node, bloomB64 string) {
 	}
 
 	se.syncState.mu.Lock()
-	cumBF, ok := se.syncState.cumulativeBF[node]
+	peerBF, ok := se.syncState.cumulativeBF[fromPeer]
+	if !ok {
+		peerBF = make(map[string]*gosync.BloomFilter)
+		se.syncState.cumulativeBF[fromPeer] = peerBF
+	}
+	cumBF, ok := peerBF[node]
 	if !ok || cumBF.SizeBytes() != filterSize {
 		cumBF = gosync.NewBloomFilter(filterSize)
-		se.syncState.cumulativeBF[node] = cumBF
+		peerBF[node] = cumBF
 	}
 	if remoteBloom.SizeBytes() == cumBF.SizeBytes() {
 		cumBF.Merge(remoteBloom)
@@ -524,10 +524,15 @@ func (se *SyncEngine) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 
 	// Merge into cumulative filter
 	se.syncState.mu.Lock()
-	cumBF, ok := se.syncState.cumulativeBF[node]
+	peerBF, ok := se.syncState.cumulativeBF[fromPeer]
+	if !ok {
+		peerBF = make(map[string]*gosync.BloomFilter)
+		se.syncState.cumulativeBF[fromPeer] = peerBF
+	}
+	cumBF, ok := peerBF[node]
 	if !ok {
 		cumBF = gosync.NewBloomFilter(len(deltaBytes))
-		se.syncState.cumulativeBF[node] = cumBF
+		peerBF[node] = cumBF
 	}
 	se.syncState.mu.Unlock()
 
@@ -539,7 +544,7 @@ func (se *SyncEngine) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 			"cum_size", cumBF.SizeBytes(), "delta_size", deltaBF.SizeBytes())
 		cumBF = gosync.NewBloomFilter(deltaBF.SizeBytes())
 		se.syncState.mu.Lock()
-		se.syncState.cumulativeBF[node] = cumBF
+		peerBF[node] = cumBF
 		se.syncState.mu.Unlock()
 	}
 
@@ -613,7 +618,7 @@ func (se *SyncEngine) HandleREQ(req *protocol.REQ) {
 
 	// Handle message ID-based requests
 	if len(req.MessageIDs) > 0 {
-		se.pushMessagesForIDs(req.FromNode, req.TargetNode, req.MessageIDs)
+		se.pushManager.pushMessagesForIDs(req.FromNode, req.TargetNode, req.MessageIDs)
 		se.recordActivity(time.Now().Add(30 * time.Second))
 		se.convergence.mu.Lock()
 		se.convergence.lastBloomRx[req.FromNode] = time.Now().Add(30 * time.Second)
@@ -669,227 +674,4 @@ func (se *SyncEngine) handleMissingDeltasREQ(fromPeer string, missingDeltas []pr
 			}
 		}
 	}
-}
-
-// pushMissingToPeers compares the messages we hold with what each peer is
-// known to have and pushes whatever the peer is missing.
-func (se *SyncEngine) pushMissingToPeers() {
-	known, err := se.db.GetKnownNodes()
-	if err != nil {
-		return
-	}
-
-	clock, err := se.db.GetVectorClock()
-	if err != nil {
-		return
-	}
-
-	// Only push to peers we heard from recently. Pushing to a node that
-	// is long gone just wastes airtime.
-	lastSeen, err := se.db.GetNodeLastSeen()
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-staleNodeWindow).Unix()
-
-	for _, peer := range known {
-		if peer == se.fullCallsign() {
-			continue
-		}
-		if seen, ok := lastSeen[peer]; ok && seen < cutoff {
-			continue
-		}
-		for node := range clock {
-			// Skip if the node in question is the same as the peer. We don't
-			// push messages for our own node to ourselves, and we certainly
-			// don't push messages the peer originally sent us back to them.
-			// The peer already has their own messages; we only push messages
-			// WE authored (node == our callsign) that they are missing.
-			if node == peer {
-				continue
-			}
-
-			se.syncState.mu.RLock()
-			cumBF, ok := se.syncState.cumulativeBF[node]
-			se.syncState.mu.RUnlock()
-			if !ok || cumBF == nil {
-				// We do not know yet what this peer has.
-				continue
-			}
-
-			ourIDs, err := se.db.GetMessageIDsNewestFirst(node)
-			if err != nil || len(ourIDs) == 0 {
-				continue
-			}
-
-			var missingIDs [][6]byte
-			for _, id := range ourIDs {
-				if !cumBF.Test(id[:]) {
-					missingIDs = append(missingIDs, id)
-				}
-			}
-			if len(missingIDs) > 0 {
-				se.logger.Debug("peer is missing messages", "peer", peer, "node", node, "count", len(missingIDs))
-				se.pushMessagesForIDs(peer, node, missingIDs)
-			}
-		}
-	}
-}
-
-// pushMessagesForIDs sends specific messages by ID to a target node.
-//
-// The messages are queued as MSG frames; the transmission loop takes care of
-// fragmenting them if they are too large for a single radio frame. That
-// keeps a single fragmentation path and avoids nested fragments.
-//
-// Pushes are throttled: a message is not pushed to the same peer again
-// within pushRetryInterval. Without the throttle a peer that never
-// acknowledges the message makes us re-push it on every sync round, which
-// floods the channel with the same fragments forever.
-func (se *SyncEngine) pushMessagesForIDs(toNode, fromNode string, messageIDs [][6]byte) {
-	msgs, err := se.db.GetMessagesByIDs(messageIDs)
-	if err != nil || len(msgs) == 0 {
-		return
-	}
-
-	// GetMessagesByIDs returns the rows in table order, not in the order
-	// they were requested. Restore the requested order (newest first) so
-	// recent messages are not starved by an old backlog.
-	byID := make(map[string]*storage.MessageRow, len(msgs))
-	for _, msg := range msgs {
-		byID[msg.ID] = msg
-	}
-	ordered := make([]*storage.MessageRow, 0, len(msgs))
-	for _, id := range messageIDs {
-		if msg, ok := byID[protocol.IDToHex(id)]; ok {
-			ordered = append(ordered, msg)
-		}
-	}
-	msgs = ordered
-
-	now := time.Now()
-
-	se.pushState.mu.Lock()
-	hist, ok := se.pushState.pushHistory[toNode]
-	if !ok {
-		hist = make(map[string]*pushRecord)
-		se.pushState.pushHistory[toNode] = hist
-	}
-	for id, rec := range hist {
-		if now.Sub(rec.last) > pushRetryMax {
-			delete(hist, id)
-		}
-	}
-
-	var toPush []*storage.MessageRow
-	for _, msg := range msgs {
-		if rec, pushed := hist[msg.ID]; pushed {
-			// Back off exponentially between attempts.
-			wait := pushRetryBase
-			for i := 1; i < rec.attempts; i++ {
-				wait *= 2
-				if wait > pushRetryMax {
-					wait = pushRetryMax
-					break
-				}
-			}
-			if now.Sub(rec.last) < wait {
-				continue
-			}
-		}
-		toPush = append(toPush, msg)
-		if len(toPush) >= maxPushPerRound {
-			break
-		}
-	}
-	se.pushState.mu.Unlock()
-
-	if len(toPush) == 0 {
-		return
-	}
-
-	se.logger.Info("pushing messages to peer", "peer", toNode, "node", fromNode, "count", len(toPush))
-
-	for i, msg := range toPush {
-		msgFrame := se.messageRowToFrame(msg)
-		if msgFrame == nil {
-			continue
-		}
-
-		frameData, err := json.Marshal(msgFrame.ToDict())
-		if err != nil {
-			se.logger.Error("failed to marshal message frame", "err", err)
-			continue
-		}
-
-		// Backlog messages wait longer than live traffic and are spread out
-		// over time. A catch up burst would otherwise fill the channel and
-		// collide with the peer (there is no carrier sensing on the radio).
-		delay := backlogPushDelay + time.Duration(i)*backlogPushSpacing +
-			se.timing.CalculateRebroadcastDelay()
-		if err := se.frameTx.NotifyTransmission("MSG", string(frameData), delay.Seconds()); err != nil {
-			se.logger.Error("failed to queue message for push", "err", err)
-			continue
-		}
-
-		se.pushState.mu.Lock()
-		rec, ok := se.pushState.pushHistory[toNode][msg.ID]
-		if !ok {
-			rec = &pushRecord{}
-			se.pushState.pushHistory[toNode][msg.ID] = rec
-		}
-		rec.last = now
-		rec.attempts++
-		se.pushState.mu.Unlock()
-	}
-}
-
-// messageRowToFrame converts a stored message row to a protocol.MSG frame.
-func (se *SyncEngine) messageRowToFrame(msg *storage.MessageRow) *protocol.MSG {
-	fromNode := msg.FromNode
-	var author string
-	if msg.Author != nil && *msg.Author != "" {
-		fromNode = *msg.Author
-		author = *msg.Author
-	}
-
-	msgID, err := protocol.IDFromHex(msg.ID)
-	if err != nil {
-		return nil
-	}
-
-	var replyTo *[6]byte
-	if msg.ReplyTo != nil && *msg.ReplyTo != "" {
-		replyID, err := protocol.IDFromHex(*msg.ReplyTo)
-		if err == nil {
-			replyTo = &replyID
-		}
-	}
-
-	var seq *int
-	if msg.Seq != nil {
-		s := *msg.Seq
-		seq = &s
-	}
-
-	ts, err := protocol.ParseTimestamp(msg.Timestamp)
-	if err != nil {
-		return nil
-	}
-
-	return &protocol.MSG{
-		ID:       msgID,
-		FromNode: fromNode,
-		Time:     ts,
-		Channel:  msg.Channel,
-		Body:     msg.Body,
-		Seq:      seq,
-		Author:   author,
-		ReplyTo:  replyTo,
-	}
-}
-
-// pushMessagesForGap sends messages for a specific node in a gap range to a target node (legacy).
-func (se *SyncEngine) pushMessagesForGap(toNode, fromNode string, startSeq, endSeq uint64) {
-	// Implementation similar to pushMessagesForIDs but for sequence ranges
 }

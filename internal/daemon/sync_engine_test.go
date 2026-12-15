@@ -3,6 +3,7 @@ package daemon
 import (
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,8 +12,8 @@ import (
 	"github.com/dougsko/rfmpd/internal/storage"
 )
 
-func TestSyncEngineMessageRowToFrameNilAuthor(t *testing.T) {
-	se := &SyncEngine{}
+func TestPushManagerMessageRowToFrameNilAuthor(t *testing.T) {
+	pm := &PushManager{}
 	msg := &storage.MessageRow{
 		ID:        "010203040506",
 		FromNode:  "N0CALL",
@@ -22,7 +23,7 @@ func TestSyncEngineMessageRowToFrameNilAuthor(t *testing.T) {
 		Author:    nil,
 	}
 
-	frame := se.messageRowToFrame(msg)
+	frame := pm.messageRowToFrame(msg)
 	if frame == nil {
 		t.Fatal("messageRowToFrame returned nil for a valid message")
 	}
@@ -34,7 +35,7 @@ func TestSyncEngineMessageRowToFrameNilAuthor(t *testing.T) {
 func TestSyncEngineHandleREQRecordsActivity(t *testing.T) {
 	se := &SyncEngine{
 		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-		convergence: &ConvergenceState{lastBloomRx: make(map[string]time.Time)},
+		convergence: &ConvergenceState{mu: &sync.Mutex{}, lastBloomRx: make(map[string]time.Time)},
 	}
 	se.HandleREQ(&protocol.REQ{})
 	if se.lastReceivedAt().IsZero() {

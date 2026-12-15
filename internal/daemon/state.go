@@ -9,11 +9,11 @@ import (
 
 // SyncState holds all state related to synchronization (bloom filters, vector clocks, etc.)
 type SyncState struct {
-	mu sync.RWMutex
+	mu *sync.RWMutex
 
-	// cumulativeBF tracks what the PEER knows about each node's messages
-	// Key: node callsign, Value: bloom filter of message IDs
-	cumulativeBF map[string]*gosync.BloomFilter
+	// cumulativeBF tracks what each PEER knows about each node's messages
+	// Key: peer callsign -> node callsign -> bloom filter of message IDs
+	cumulativeBF map[string]map[string]*gosync.BloomFilter
 
 	// deltaHistory stores delta bloom filters for REQ fallback
 	// Key: node callsign -> delta_seq -> filter bytes
@@ -38,7 +38,7 @@ type SyncState struct {
 
 // PushState holds all state related to push throttling and history
 type PushState struct {
-	mu sync.Mutex
+	mu *sync.Mutex
 
 	// pushHistory tracks when messages were last pushed to each peer
 	// Key: peer -> message_id -> pushRecord
@@ -47,7 +47,7 @@ type PushState struct {
 
 // ConvergenceState holds state for convergence detection
 type ConvergenceState struct {
-	mu sync.Mutex
+	mu *sync.Mutex
 
 	// lastBloomRx tracks when we last received a bloom filter from each peer
 	lastBloomRx map[string]time.Time
