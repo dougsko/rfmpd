@@ -1,11 +1,11 @@
 package config
 
 import (
-	"time"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -47,8 +47,8 @@ type TimingConfig struct {
 }
 
 type SyncConfig struct {
-	SyncInterval    int `yaml:"sync_interval" json:"sync_interval"`
-	MaxInterval     int `yaml:"sync_interval_max" json:"sync_interval_max"`
+	SyncInterval     int `yaml:"sync_interval" json:"sync_interval"`
+	MaxInterval      int `yaml:"sync_interval_max" json:"sync_interval_max"`
 	FullSyncInterval int `yaml:"full_sync_interval" json:"full_sync_interval"`
 }
 
@@ -65,12 +65,13 @@ type APIConfig struct {
 type LoggingConfig struct {
 	Level       string `yaml:"level" json:"level"`
 	File        string `yaml:"file" json:"file,omitempty"`
-	MaxSize     int    `yaml:"max_size" json:"max_size"`
+	MaxSize     int    `yaml:"max_size" json:"max_size"` // in bytes
 	BackupCount int    `yaml:"backup_count" json:"backup_count"`
 }
 
+// MaxSizeBytes returns the max log file size in bytes.
 func (c *LoggingConfig) MaxSizeBytes() int64 {
-	return int64(c.MaxSize) * 1024 * 1024
+	return int64(c.MaxSize)
 }
 
 type DaemonConfig struct {
@@ -175,7 +176,7 @@ func DefaultConfig() *Config {
 		},
 		Logging: LoggingConfig{
 			Level:       "INFO",
-			MaxSize:     10485760,
+			MaxSize:     10485760, // 10 MB
 			BackupCount: 5,
 		},
 		Daemon: DaemonConfig{},

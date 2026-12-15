@@ -23,6 +23,7 @@ type mockDaemon struct {
 	statsErr    error
 	lastChannel string
 	lastBody    string
+	savedConfig *config.Config
 }
 
 func (m *mockDaemon) SendMessage(channel, body string, replyTo *string, author *string) (map[string]interface{}, error) {
@@ -66,6 +67,7 @@ func (m *mockDaemon) GetFullConfig() *config.Config {
 }
 
 func (m *mockDaemon) SaveConfig(cfg *config.Config) error {
+	m.savedConfig = cfg
 	return nil
 }
 
@@ -391,6 +393,46 @@ func TestSetCallsign_Invalid(t *testing.T) {
 		if w.Code != 422 {
 			t.Fatalf("expected 422 for %s, got %d: %s", body, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestHandleConfigPersistsAllEditableFields(t *testing.T) {
+	s, daemon := newTestServer()
+	body := `{
+		"node": {"callsign": "w1aw", "ssid": 2},
+		"network": {"kiss_host": "192.0.2.1", "kiss_port": 9001},
+		"sync": {"sync_interval": 30, "sync_interval_max": 300},
+		"storage": {"database_path": "/tmp/rfmpd-test.db"},
+		"protocol": {"fragment_threshold": 123, "payload_encoding": "gzip"},
+		"timing": {"base_delay": 0, "jitter": 0},
+		"logging": {"level": "DEBUG", "file": "", "max_size": 10485760, "backup_count": 0}
+	}`
+	req := httptest.NewRequest("PUT", "/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+
+	if w.Code != 200 {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	cfg := daemon.savedConfig
+	if cfg == nil {
+		t.Fatal("expected config to be saved")
+	}
+	if cfg.Node.Callsign != "W1AW" || cfg.Node.SSID != 2 {
+		t.Errorf("node settings not saved: %+v", cfg.Node)
+	}
+	if cfg.Storage.DatabasePath != "/tmp/rfmpd-test.db" {
+		t.Errorf("database path not saved: %q", cfg.Storage.DatabasePath)
+	}
+	if cfg.Protocol.FragmentThreshold != 123 || cfg.Protocol.PayloadEncoding != "gzip" {
+		t.Errorf("protocol settings not saved: %+v", cfg.Protocol)
+	}
+	if cfg.Timing.BaseDelay != 0 || cfg.Timing.Jitter != 0 {
+		t.Errorf("timing settings not saved: %+v", cfg.Timing)
+	}
+	if cfg.Logging.File != "" || cfg.Logging.MaxSize != 10485760 || cfg.Logging.BackupCount != 0 {
+		t.Errorf("logging settings not saved: %+v", cfg.Logging)
 	}
 }
 
