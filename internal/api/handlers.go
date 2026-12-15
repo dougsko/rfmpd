@@ -273,11 +273,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	_, _, fullCallsign := s.daemon.GetConfig()
 
 	result := map[string]interface{}{
-		"version":               s.Version,
-		"uptime_seconds":        stats["uptime_seconds"],
-		"connected_to_kiss":     s.daemon.IsConnected(),
-		"node_callsign":         fullCallsign,
-		"stats":                 stats,
+		"version":           s.Version,
+		"uptime_seconds":    stats["uptime_seconds"],
+		"connected_to_kiss": s.daemon.IsConnected(),
+		"node_callsign":     fullCallsign,
+		"stats":             stats,
 	}
 	writeJSON(w, 200, result)
 }
@@ -399,7 +399,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 422, map[string]string{"detail": "invalid JSON: " + err.Error()})
 			return
 		}
-		// Merge: only override fields the client sends (non-zero)
+		// Merge the settings form over the existing configuration.
 		merged := *existing
 		if incoming.Node.Callsign != "" {
 			merged.Node.Callsign = strings.ToUpper(strings.TrimSpace(incoming.Node.Callsign))
@@ -418,9 +418,22 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if incoming.Sync.MaxInterval > 0 {
 			merged.Sync.MaxInterval = incoming.Sync.MaxInterval
 		}
+		if incoming.Storage.DatabasePath != "" {
+			merged.Storage.DatabasePath = incoming.Storage.DatabasePath
+		}
+		if incoming.Protocol.FragmentThreshold > 0 {
+			merged.Protocol.FragmentThreshold = incoming.Protocol.FragmentThreshold
+		}
+		merged.Timing.BaseDelay = incoming.Timing.BaseDelay
+		merged.Timing.Jitter = incoming.Timing.Jitter
 		if incoming.Logging.Level != "" {
 			merged.Logging.Level = incoming.Logging.Level
 		}
+		merged.Logging.File = incoming.Logging.File
+		if incoming.Logging.MaxSize > 0 {
+			merged.Logging.MaxSize = incoming.Logging.MaxSize
+		}
+		merged.Logging.BackupCount = incoming.Logging.BackupCount
 		if incoming.Protocol.PayloadEncoding != "" {
 			merged.Protocol.PayloadEncoding = incoming.Protocol.PayloadEncoding
 		}
@@ -514,7 +527,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "failed to get latest release"})
 		return
 	}
-	
+
 	// Compare versions
 	current := s.Version
 	if latest.Version == "" {
@@ -522,7 +535,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "invalid latest release data"})
 		return
 	}
-	
+
 	// Normalize version strings for comparison (strip 'v' prefix if present)
 	normalizeVersion := func(v string) string {
 		if len(v) > 0 && v[0] == 'v' {
@@ -530,21 +543,21 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		return v
 	}
-	
+
 	// Compare version strings (assuming semantic versioning)
 	if normalizeVersion(latest.Version) == normalizeVersion(current) {
 		writeJSON(w, 200, map[string]string{
-			"available": "false",
+			"available":      "false",
 			"latest_version": latest.Version,
 		})
 		return
 	}
-	
+
 	writeJSON(w, 200, map[string]string{
-		"available": "true",
+		"available":      "true",
 		"latest_version": latest.Version,
-		"download_url": latest.DownloadURL,
-		"notes": latest.Body,
+		"download_url":   latest.DownloadURL,
+		"notes":          latest.Body,
 	})
 }
 

@@ -86,6 +86,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Timing.BaseDelay != 0.2 {
 		t.Errorf("expected base_delay 0.2, got %f", cfg.Timing.BaseDelay)
 	}
+	if cfg.Logging.MaxSizeBytes() != 10485760 {
+		t.Errorf("expected default max log size 10485760 bytes, got %d", cfg.Logging.MaxSizeBytes())
+	}
 }
 
 func TestExpandPath_Empty(t *testing.T) {
@@ -289,5 +292,8 @@ logging:
 	}
 	if cfg.Logging.MaxSize != 5242880 {
 		t.Errorf("max_size: %d", cfg.Logging.MaxSize)
+	}
+	if cfg.Logging.MaxSizeBytes() != 5242880 {
+		t.Errorf("legacy byte-based max_size changed: got %d bytes", cfg.Logging.MaxSizeBytes())
 	}
 }

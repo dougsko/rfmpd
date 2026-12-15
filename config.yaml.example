@@ -35,5 +35,5 @@ api:
 logging:
   level: "INFO"            # Log level (DEBUG, INFO, WARNING, ERROR)
   file: "./rfmpd/rfmpd.log"  # Log file location
-  max_size: 10485760       # Max log file size in bytes (10MB)
+  max_size: 10485760       # Max log file size in bytes (10 MB)
   backup_count: 5          # Number of backup log files to keep
