@@ -59,6 +59,27 @@ type TransmissionState struct {
 
 	// deferCount counts channel deferrals (log rate limiting)
 	deferCount int
+
+	// txCh signals the transmission loop that a new item is available
+	txCh chan struct{}
+
+	// lastTransmit tracks when we last transmitted a frame
+	lastTransmit time.Time
+
+	// lastReceived tracks when we last received a frame
+	lastReceived time.Time
+}
+
+func (s *TransmissionState) recordReceived(at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastReceived = at
+}
+
+func (s *TransmissionState) lastReceivedAt() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastReceived
 }
 
 // FrameTransmitter defines the interface for transmitting frames
