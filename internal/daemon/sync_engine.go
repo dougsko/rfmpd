@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"math"
 	"log/slog"
+	"math"
+	"sync"
 	"time"
 
 	"github.com/dougsko/rfmpd/internal/config"
@@ -19,26 +20,27 @@ import (
 // SyncEngine handles all synchronization logic: SVEC broadcasting, bloom filter
 // management, and peer state tracking.
 type SyncEngine struct {
-	cfg           *config.Config
-	db            storage.Store
-	timing        *gosync.Timing
-	logger        *slog.Logger
-	fullCallsign  string
-	frameTx       FrameTransmitter
+	cfg          *config.Config
+	db           *storage.Database
+	timing       *gosync.Timing
+	logger       *slog.Logger
+	fullCallsign func() string
+	frameTx      FrameTransmitter
 
-	syncState   *SyncState
-	pushState   *PushState
-	convergence *ConvergenceState
+	syncState    *SyncState
+	pushState    *PushState
+	convergence  *ConvergenceState
+	activityMu   sync.RWMutex
 	lastReceived time.Time
 }
 
 // NewSyncEngine creates a new SyncEngine with the given dependencies.
 func NewSyncEngine(
 	cfg *config.Config,
-	db storage.Store,
+	db *storage.Database,
 	timing *gosync.Timing,
 	logger *slog.Logger,
-	fullCallsign string,
+	fullCallsign func() string,
 	frameTx FrameTransmitter,
 ) *SyncEngine {
 	fullSyncInterval := cfg.Sync.FullSyncInterval
@@ -47,12 +49,12 @@ func NewSyncEngine(
 	}
 
 	se := &SyncEngine{
-		cfg:           cfg,
-		db:            db,
-		timing:        timing,
-		logger:        logger,
-		fullCallsign:  fullCallsign,
-		frameTx:       frameTx,
+		cfg:          cfg,
+		db:           db,
+		timing:       timing,
+		logger:       logger,
+		fullCallsign: fullCallsign,
+		frameTx:      frameTx,
 		syncState: &SyncState{
 			cumulativeBF:     make(map[string]*gosync.BloomFilter),
 			deltaHistory:     make(map[string]map[uint64][][]byte),
@@ -72,8 +74,19 @@ func NewSyncEngine(
 	return se
 }
 
-// Start runs the sync loop until the context is cancelled.
-func (se *SyncEngine) Start(ctx context.Context) {
+func (se *SyncEngine) recordActivity(at time.Time) {
+	se.activityMu.Lock()
+	defer se.activityMu.Unlock()
+	se.lastReceived = at
+}
+
+func (se *SyncEngine) lastReceivedAt() time.Time {
+	se.activityMu.RLock()
+	defer se.activityMu.RUnlock()
+	return se.lastReceived
+}
+
+func (se *SyncEngine) syncIntervals() (time.Duration, time.Duration) {
 	baseInterval := time.Duration(se.cfg.Sync.SyncInterval) * time.Second
 	maxInterval := time.Duration(se.cfg.Sync.MaxInterval) * time.Second
 	if maxInterval <= 0 {
@@ -85,6 +98,13 @@ func (se *SyncEngine) Start(ctx context.Context) {
 	if baseInterval > maxInterval {
 		baseInterval = maxInterval
 	}
+	return baseInterval, maxInterval
+}
+
+// Start runs the sync and periodic catch-up loops until the context is cancelled.
+func (se *SyncEngine) Start(ctx context.Context) {
+	go se.pushLoop(ctx)
+	baseInterval, maxInterval := se.syncIntervals()
 	interval := baseInterval
 	lastSync := time.Now()
 
@@ -99,7 +119,7 @@ func (se *SyncEngine) Start(ctx context.Context) {
 			// Activity since the last heartbeat resets us to base cadence.
 			// A zero lastReceived means we have never heard anything, in
 			// which case we start at base and only back off on later ticks.
-			activity := se.lastReceived.After(lastSync)
+			activity := se.lastReceivedAt().After(lastSync)
 
 			// Spread the heartbeat over a slice of the sync interval, offset
 			// by this node's own phase, so both nodes do not send their
@@ -109,16 +129,16 @@ func (se *SyncEngine) Start(ctx context.Context) {
 			lastSync = time.Now()
 
 			if activity {
-				if interval != time.Duration(se.cfg.Sync.SyncInterval)*time.Second {
+				if interval != baseInterval {
 					se.logger.Info("activity heard; restoring base sync interval",
-						"interval_sec", se.cfg.Sync.SyncInterval)
+						"interval_sec", baseInterval.Seconds())
 				}
-				interval = time.Duration(se.cfg.Sync.SyncInterval) * time.Second
+				interval = baseInterval
 			} else {
 				// Linear backoff: increase by baseInterval each step, capped at maxInterval
-				next := interval + time.Duration(se.cfg.Sync.SyncInterval)*time.Second
-				if next > time.Duration(se.cfg.Sync.MaxInterval)*time.Second {
-					next = time.Duration(se.cfg.Sync.MaxInterval) * time.Second
+				next := interval + baseInterval
+				if next > maxInterval {
+					next = maxInterval
 				}
 				if next != interval {
 					se.logger.Info("no recent activity; backing off sync interval",
@@ -127,6 +147,19 @@ func (se *SyncEngine) Start(ctx context.Context) {
 				interval = next
 			}
 			ticker.Reset(interval)
+		}
+	}
+}
+
+func (se *SyncEngine) pushLoop(ctx context.Context) {
+	ticker := time.NewTicker(pushCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			se.pushMissingToPeers()
 		}
 	}
 }
@@ -160,14 +193,14 @@ func (se *SyncEngine) broadcastSVEC(delay time.Duration) {
 	}
 
 	if len(nodes) == 0 {
-		svec := &protocol.SVEC{FromNode: se.fullCallsign}
+		svec := &protocol.SVEC{FromNode: se.fullCallsign()}
 		if err := se.queueSVEC(svec, delay); err != nil {
 			se.logger.Error("failed to queue SVEC", "err", err)
 		}
 	} else {
 		i := 0
 		for node := range nodes {
-			svec := &protocol.SVEC{FromNode: se.fullCallsign}
+			svec := &protocol.SVEC{FromNode: se.fullCallsign()}
 			if b, ok := bloomFull[node]; ok {
 				svec.BloomFull = map[string]string{node: b}
 			}
@@ -228,7 +261,7 @@ func (se *SyncEngine) computeBloomFilters(clock map[string]int, sendFull bool) (
 	}
 
 	for node := range nodes {
-		if node == se.fullCallsign {
+		if node == se.fullCallsign() {
 			continue // Don't report our own bloom filter
 		}
 
@@ -361,6 +394,7 @@ func (se *SyncEngine) computeBloomFilters(clock map[string]int, sendFull bool) (
 
 // ProcessFullBloomFilter handles a full bloom filter from a remote peer.
 func (se *SyncEngine) ProcessFullBloomFilter(fromPeer, node, bloomB64 string) {
+	se.recordActivity(time.Now())
 	se.convergence.mu.Lock()
 	se.convergence.lastBloomRx[fromPeer] = time.Now()
 	se.convergence.mu.Unlock()
@@ -426,6 +460,7 @@ func (se *SyncEngine) ProcessFullBloomFilter(fromPeer, node, bloomB64 string) {
 
 // ProcessDeltaBloomFilter handles a delta bloom filter from a remote peer.
 func (se *SyncEngine) ProcessDeltaBloomFilter(fromPeer, node, deltaB64 string, deltaSeq uint64) {
+	se.recordActivity(time.Now())
 	se.convergence.mu.Lock()
 	se.convergence.lastBloomRx[fromPeer] = time.Now()
 	se.convergence.mu.Unlock()
@@ -517,7 +552,7 @@ func (se *SyncEngine) mergeDeltaBloomFilter(fromPeer, node, deltaB64 string) {
 // requestMissingDeltas sends a REQ frame asking for missing delta sequence ranges.
 func (se *SyncEngine) requestMissingDeltas(fromPeer, node string, startSeq, endSeq uint64) {
 	req := &protocol.REQ{
-		FromNode:   se.fullCallsign,
+		FromNode:   se.fullCallsign(),
 		TargetNode: node,
 		MissingDeltas: []protocol.DeltaGap{
 			{Node: node, StartSeq: startSeq, EndSeq: endSeq},
@@ -543,7 +578,7 @@ func (se *SyncEngine) requestMissingDeltas(fromPeer, node string, startSeq, endS
 // heartbeats out over time.
 func (se *SyncEngine) channelPhase() time.Duration {
 	h := fnv.New32a()
-	h.Write([]byte(se.fullCallsign))
+	h.Write([]byte(se.fullCallsign()))
 	// Knuth's multiplicative hash spreads neighbouring callsigns (K3DEP-1
 	// and K3DEP-2 for example) over the whole minute.
 	mixed := (h.Sum32() * 2654435761) % 60
@@ -561,6 +596,7 @@ func (se *SyncEngine) queueSVEC(svec *protocol.SVEC, delay time.Duration) error 
 
 // HandleREQ handles incoming REQ frames (requests for missing messages/deltas).
 func (se *SyncEngine) HandleREQ(req *protocol.REQ) {
+	se.recordActivity(time.Now())
 	se.convergence.mu.Lock()
 	se.convergence.lastBloomRx[req.FromNode] = time.Now()
 	se.convergence.mu.Unlock()
@@ -568,6 +604,7 @@ func (se *SyncEngine) HandleREQ(req *protocol.REQ) {
 	// Handle missing delta requests
 	if len(req.MissingDeltas) > 0 {
 		se.handleMissingDeltasREQ(req.FromNode, req.MissingDeltas)
+		se.recordActivity(time.Now().Add(30 * time.Second))
 		se.convergence.mu.Lock()
 		se.convergence.lastBloomRx[req.FromNode] = time.Now().Add(30 * time.Second)
 		se.convergence.mu.Unlock()
@@ -577,6 +614,7 @@ func (se *SyncEngine) HandleREQ(req *protocol.REQ) {
 	// Handle message ID-based requests
 	if len(req.MessageIDs) > 0 {
 		se.pushMessagesForIDs(req.FromNode, req.TargetNode, req.MessageIDs)
+		se.recordActivity(time.Now().Add(30 * time.Second))
 		se.convergence.mu.Lock()
 		se.convergence.lastBloomRx[req.FromNode] = time.Now().Add(30 * time.Second)
 		se.convergence.mu.Unlock()
@@ -613,7 +651,7 @@ func (se *SyncEngine) handleMissingDeltasREQ(fromPeer string, missingDeltas []pr
 
 				// Send delta bloom filter directly (not via SVEC to avoid recursion)
 				svec := &protocol.SVEC{
-					FromNode:   se.fullCallsign,
+					FromNode:   se.fullCallsign(),
 					BloomDelta: map[string]string{node: deltaB64},
 					DeltaSeq:   map[string]uint64{node: seq},
 				}
@@ -655,7 +693,7 @@ func (se *SyncEngine) pushMissingToPeers() {
 	cutoff := time.Now().Add(-staleNodeWindow).Unix()
 
 	for _, peer := range known {
-		if peer == se.fullCallsign {
+		if peer == se.fullCallsign() {
 			continue
 		}
 		if seen, ok := lastSeen[peer]; ok && seen < cutoff {
@@ -809,8 +847,10 @@ func (se *SyncEngine) pushMessagesForIDs(toNode, fromNode string, messageIDs [][
 // messageRowToFrame converts a stored message row to a protocol.MSG frame.
 func (se *SyncEngine) messageRowToFrame(msg *storage.MessageRow) *protocol.MSG {
 	fromNode := msg.FromNode
+	var author string
 	if msg.Author != nil && *msg.Author != "" {
 		fromNode = *msg.Author
+		author = *msg.Author
 	}
 
 	msgID, err := protocol.IDFromHex(msg.ID)
@@ -832,14 +872,19 @@ func (se *SyncEngine) messageRowToFrame(msg *storage.MessageRow) *protocol.MSG {
 		seq = &s
 	}
 
+	ts, err := protocol.ParseTimestamp(msg.Timestamp)
+	if err != nil {
+		return nil
+	}
+
 	return &protocol.MSG{
 		ID:       msgID,
 		FromNode: fromNode,
-		Time:     func() time.Time { t, _ := protocol.ParseTimestamp(msg.Timestamp); return t }(),
+		Time:     ts,
 		Channel:  msg.Channel,
 		Body:     msg.Body,
 		Seq:      seq,
-		Author:   *msg.Author,
+		Author:   author,
 		ReplyTo:  replyTo,
 	}
 }
