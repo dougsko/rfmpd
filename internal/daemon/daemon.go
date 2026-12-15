@@ -31,17 +31,14 @@ type Daemon struct {
 	Timing     *gosync.Timing
 	Fragmenter *protocol.Fragmenter
 	Logger     *slog.Logger
-	txCh       chan struct{}
 	Encoder    encoding.Encoder
 	frameCh    chan []byte
 
-	startTime    time.Time
-	apiServer    APIBroadcaster
-	lastReceived time.Time // last time any frame (MSG/FRAG/SVEC/REQ) was received; used for backoff
-	lastTransmit time.Time // last time a frame was handed to the TNC; keeps frames from bunching up
-
-	deferCount int // counts channel deferrals (log rate limiting)
-	syncEngine *SyncEngine
+	startTime         time.Time
+	apiServer         APIBroadcaster
+	transState        *TransmissionState
+	transmissionQueue *TransmissionQueue
+	syncEngine        *SyncEngine
 }
 
 // pushRecord remembers when a message was last pushed to a peer and how
@@ -144,11 +141,14 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		Timing:     timing,
 		Fragmenter: fragmenter,
 		Logger:     logger,
-		txCh:       make(chan struct{}, 1),
+		transState: &TransmissionState{txCh: make(chan struct{}, 1)},
 		startTime:  time.Now(),
 		Encoder:    enc,
 	}
 	d.syncEngine = NewSyncEngine(cfg, db, timing, logger, d.fullCallsign, d)
+	d.transmissionQueue = NewTransmissionQueue(
+		cfg, db, kiss, timing, logger, enc, d, fragmenter, d.transState,
+	)
 
 	// Drop anything left in the transmission queue from a previous run.
 	// Stale queue entries (for example the remains of a runaway fragment
@@ -167,7 +167,7 @@ func (d *Daemon) SetAPIServer(s APIBroadcaster) {
 }
 
 func (d *Daemon) recordReceived(at time.Time) {
-	d.lastReceived = at
+	d.transState.recordReceived(at)
 	d.syncEngine.recordActivity(at)
 }
 
@@ -198,7 +198,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		go d.KISS.Run(ctx)
 	}
 
-	go d.transmissionLoop(ctx)
+	go d.transmissionQueue.Start(ctx)
 	go d.syncEngine.Start(ctx)
 	go d.cleanupLoop(ctx)
 	go func() {
@@ -208,7 +208,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				return
 			case <-d.DB.TxNotify():
 				select {
-				case d.txCh <- struct{}{}:
+				case d.transState.txCh <- struct{}{}:
 				default:
 				}
 			}
@@ -406,159 +406,6 @@ func (d *Daemon) handleREQ(req *protocol.REQ) {
 	d.syncEngine.HandleREQ(req)
 	if len(req.MissingDeltas) > 0 || len(req.MessageIDs) > 0 {
 		d.recordReceived(time.Now().Add(30 * time.Second))
-	}
-}
-
-func (d *Daemon) transmissionLoop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-d.txCh:
-		case <-time.After(1 * time.Second):
-		}
-
-		item, err := d.DB.GetNextTransmission()
-		if err != nil {
-			continue
-		}
-
-		if item == nil {
-			continue
-		}
-
-		id := item["id"].(int64)
-		frameType := item["frame_type"].(string)
-		frameData := item["frame_data"].(string)
-
-		var frameDict map[string]string
-		if err := json.Unmarshal([]byte(frameData), &frameDict); err != nil {
-			d.DB.MarkTransmitted(id)
-			continue
-		}
-
-		var frame protocol.Frame
-		switch frameType {
-		case "MSG":
-			frame, _ = protocol.MSGFromDict(frameDict)
-		case "FRAG":
-			frame, _ = protocol.FRAGFromDict(frameDict)
-		case "SVEC":
-			frame, _ = protocol.SVECFromDict(frameDict)
-		case "REQ":
-			frame, _ = protocol.REQFromDict(frameDict)
-		default:
-			d.DB.MarkTransmitted(id)
-			continue
-		}
-
-		if frame == nil {
-			d.DB.MarkTransmitted(id)
-			continue
-		}
-
-		encoded, err := protocol.Encode(frame)
-		if err != nil {
-			d.Logger.Error("Failed to encode frame", "type", frameType, "error", err)
-			d.DB.MarkTransmitted(id)
-			continue
-		}
-		// Apply payload encoding if configured
-		if d.Encoder != nil && d.Encoder.EncodingID() != 0x00 {
-			wrapped, err := encoding.EncodeWithHeader(encoding.DefaultRegistry, d.Encoder.Name(), encoded)
-			if err != nil {
-				d.Logger.Error("Failed to apply payload encoding", "error", err)
-				d.DB.MarkTransmitted(id)
-				continue
-			}
-			encoded = wrapped
-		}
-
-		// Fragment large frames (not just MSG).
-		//
-		// A FRAG frame is already a fragment: re-fragmenting it would
-		// produce nested fragments that the peer can never reassemble, and
-		// every queued fragment would spawn two more fragments forever.
-		if _, isFrag := frame.(*protocol.FRAG); !isFrag {
-			msgID := [6]byte{}
-			if msgFrame, ok := frame.(*protocol.MSG); ok {
-				msgID = msgFrame.ID
-			} else {
-				// For non-MSG frames, generate a fragment ID with high bit set
-				// to avoid collision with MSG IDs. Use a hash of the frame data.
-				hash := protocol.HashFrameData(encoded)
-				copy(msgID[:], hash[:6])
-				msgID[0] |= 0x80 // Mark as non-MSG fragment
-			}
-
-			frags := d.Fragmenter.FragmentFrame(msgID, encoded)
-			if len(frags) > 0 {
-				for i, frag := range frags {
-					fragData, _ := json.Marshal(frag.ToDict())
-					delay := d.Timing.CalculateFragmentDelay(i, len(frags))
-					d.NotifyTransmission("FRAG", string(fragData), delay.Seconds())
-				}
-				d.DB.MarkTransmitted(id)
-				d.Timing.RecordTransmission()
-				continue
-			}
-		}
-
-		// Channel discipline: the radio is half duplex and the TNC does not
-		// carrier sense. If we heard a frame very recently the other node
-		// is on the air, so wait for the channel to go quiet instead of
-		// talking over it (both frames would be lost).
-		createdAt, _ := item["created_at"].(int64)
-		waitedTooLong := createdAt > 0 && time.Since(time.Unix(createdAt, 0)) > maxDeferTime
-
-		// Keep one frame on the air at a time. The radio frame takes about
-		// five seconds and the modem cannot receive while it transmits, so
-		// sending the next frame straight away would just blind us.
-		if !d.lastTransmit.IsZero() {
-			since := time.Since(d.lastTransmit)
-			if since < txFrameTime && !waitedTooLong {
-				wait := txFrameTime - since
-				if err := d.DB.RescheduleTransmission(id, wait.Seconds()); err != nil {
-					d.Logger.Error("failed to defer transmission", "err", err)
-				}
-				continue
-			}
-		}
-
-		if !d.lastReceived.IsZero() && !waitedTooLong {
-			since := time.Since(d.lastReceived)
-			if since < channelGuardTime {
-				wait := channelGuardTime - since
-				wait += d.Timing.CalculateRandomDelay(2 * time.Second)
-				// The transmission loop retries every second, so only log
-				// every now and then to keep the log readable.
-				d.deferCount++
-				if d.deferCount%10 == 1 {
-					d.Logger.Debug("channel busy, deferring transmission", "wait_sec", wait.Seconds())
-				}
-				if err := d.DB.RescheduleTransmission(id, wait.Seconds()); err != nil {
-					d.Logger.Error("failed to defer transmission", "err", err)
-				}
-				continue
-			}
-		}
-
-		if err := d.KISS.SendFrame(encoded); err != nil {
-			d.DB.MarkTransmissionFailed(id, 3)
-			time.Sleep(1 * time.Second)
-			continue
-		}
-
-		d.DB.MarkTransmitted(id)
-		d.Timing.RecordTransmission()
-		d.lastTransmit = time.Now()
-
-		// Mark the message as transmitted if this was a MSG frame
-		if frameType == "MSG" {
-			if msgID, ok := frameDict["id"]; ok {
-				d.DB.MarkMessageTransmitted(msgID)
-			}
-		}
 	}
 }
 
