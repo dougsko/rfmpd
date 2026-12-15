@@ -82,6 +82,13 @@ func (s *TransmissionState) lastReceivedAt() time.Time {
 	return s.lastReceived
 }
 
+// pushRecord remembers when a message was last pushed to a peer and how
+// many times it was tried.
+type pushRecord struct {
+	last     time.Time
+	attempts int
+}
+
 // FrameTransmitter defines the interface for transmitting frames
 // This decouples SyncEngine from the concrete Daemon type
 type FrameTransmitter interface {
