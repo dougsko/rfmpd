@@ -20,9 +20,9 @@ This document describes how rfmpd is installed and deployed. rfmpd runs as a sin
 │         │ audio + PTT                               │ HTTP :8080      │     │
 │  ┌──────┴──────┐                         ┌──────────┴───────────┐     │
 │  │  Sound card │                         │   Web UI / API       │     │
-│  │  (Digirig,  │                         │   (React + SSE)      │     │
-│  │   QMX, etc.)│                         └──────────────────────┘     │
-│  └────────────┘                                                        │
+│  │  (Digirig,  │                         │   (vanilla JS +      │     │
+│  │   QMX, etc.)│                         │    WebSocket)        │     │
+│  └────────────┘                         └──────────────────────┘     │
 └────────────────────────────────────────────────────────────────────────┘
                               │ RF
                          ┌────┴────┐
@@ -61,23 +61,14 @@ The install script:
 
 ---
 
-## 3. File Locations (user-local install)
+## 3. File Locations
 
-| Path | Contents |
-|------|----------|
-| `~/.local/bin/rfmpd` | Daemon binary |
-| `~/.local/bin/rfmp-display` | Display simulator binary |
-| `~/.config/rfmpd/config.yaml` | Daemon configuration |
-| `~/.local/share/rfmpd/messages.db` | SQLite message database |
-| `~/.local/share/rfmpd/logs/rfmpd.log` | Daemon log file |
-| `~/.config/systemd/user/rfmpd.service` | User systemd service |
+The installer supports two modes. Document both rather than assuming only home-directory paths:
 
-If installed as root (system-wide):
-- Binaries in `/usr/local/bin/`
-- Config in `/etc/rfmpd/`
-- Data in `/var/lib/rfmpd/`
-- Logs in `/var/log/rfmpd/`
-- System service in `/etc/systemd/system/rfmpd.service`
+| Mode | Binaries | Service Unit | Config to Preserve | Data/Logs to Preserve |
+|------|----------|--------------|-------------------|----------------------|
+| **User** | `~/.local/bin/rfmpd`, `~/.local/bin/rfmp-display` | `~/.config/systemd/user/rfmpd.service` | `~/.config/rfmpd/` | `~/.local/share/rfmpd/` (DB, SQLite sidecars, `logs/`) |
+| **Root/System** | `/usr/local/bin/rfmpd`, `/usr/local/bin/rfmp-display` | `/etc/systemd/system/rfmpd.service` | `/etc/rfmpd/` | `/var/lib/rfmpd/` and `/var/log/rfmpd/` |
 
 ---
 
@@ -113,10 +104,6 @@ MYCALL=N0CALL               # Your callsign
 PTT RIG 2 localhost:4533    # PTT via wfview/Hamlib on localhost:4533
 FX25TX                      # Forward error correction
 ```
-
-### modem73 Example
-
-Configure modem73 to expose a KISS TCP server on port 8001. See modem73 documentation.
 
 ---
 
@@ -157,10 +144,15 @@ rfmpd -c ~/.config/rfmpd/config.yaml
 Open `http://<host>:8080` in a browser.
 
 The Settings page shows:
-- **Node**: Callsign, SSID
-- **Network**: KISS host/port, offline mode
-- **Protocol**: Fragment threshold, payload encoding
-- **Timing/Sync/Logging**: All configurable
+- **Session**: Nickname, callsign, SSID
+- **Network**: KISS host/port
+- **Sync**: Base/max sync intervals
+- **Storage**: Database path
+- **Protocol**: Fragment threshold
+- **Timing**: Base delay, jitter
+- **Logging**: Level, file rotation
+- **Payload Encoding**: 15 encodings
+- **Appearance**: Light/dark theme
 
 **No TNC management tab** — you manage your KISS TNC externally.
 
@@ -217,15 +209,61 @@ Both nodes must be on the same frequency and able to hear each other.
 
 ## 10. Uninstalling
 
-To remove rfmpd while keeping your configuration and data:
+The installer has two modes. **Document both** rather than assuming only home-directory paths.
+
+### Preserve Config/Data (Safe Removal)
+
+This procedure stops the daemon and removes only the binary and service unit. It does NOT remove configuration, message database, logs, or their parent directories.
+
+#### User-mode install:
 ```bash
-rm -rf ~/.local/bin/rfmpd ~/.local/bin/rfmp-display ~/.config/rfmpd ~/.local/share/rfmpd
+# Stop and disable service
+systemctl --user stop rfmpd
+systemctl --user disable rfmpd
+systemctl --user daemon-reload
+
+# Remove binaries and service unit ONLY
+rm -f ~/.local/bin/rfmpd ~/.local/bin/rfmp-display
+rm -f ~/.config/systemd/user/rfmpd.service
 ```
 
-To remove everything including configuration and data files:
+#### System/root-mode install:
 ```bash
-rm -rf ~/.local/bin/rfmpd ~/.local/bin/rfmp-display ~/.config/rfmpd ~/.local/share/rfmpd
+# Stop and disable service
+sudo systemctl stop rfmpd
+sudo systemctl disable rfmpd
+sudo systemctl daemon-reload
+
+# Remove binaries and service unit ONLY
+sudo rm -f /usr/local/bin/rfmpd /usr/local/bin/rfmp-display
+sudo rm -f /etc/systemd/system/rfmpd.service
 ```
+
+**The above commands do NOT remove:**
+- Config directory (`~/.config/rfmpd/` or `/etc/rfmpd/`)
+- Data directory (`~/.local/share/rfmpd/` or `/var/lib/rfmpd/`)
+- Logs (`~/.local/share/rfmpd/logs/` or `/var/log/rfmpd/`)
+- Any custom paths specified via `-c` flag — inspect `storage.database_path` and `logging.file` before cleanup
+
+---
+
+### Full Removal (Permanent Deletion)
+
+**⚠️ THIS DELETES ALL MESSAGES, SETTINGS, AND LOGS.** Run the safe removal first, then:
+
+#### User-mode install:
+```bash
+rm -rf ~/.config/rfmpd ~/.local/share/rfmpd
+```
+
+#### System/root-mode install:
+```bash
+sudo rm -rf /etc/rfmpd /var/lib/rfmpd /var/log/rfmpd
+```
+
+If you used a custom config path (`-c /path/to/config.yaml`), also remove the directories containing `storage.database_path` and `logging.file` from that config.
+
+**The installer does not create a service account.** Do not delete a service account as part of these instructions.
 
 ---
 
