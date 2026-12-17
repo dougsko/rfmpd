@@ -43,6 +43,7 @@ message Frame {
     Msg msg = 1;
     Frag frag = 2;
     Svec svec = 3;
+    Req req = 4;
   }
 }
 ```
@@ -67,11 +68,12 @@ All frames are binary (not text). The protobuf wire format provides:
 message Msg {
   bytes id = 1;           // 6 bytes — message identifier
   string from_node = 2;   // sender callsign (e.g. "N0CALL-1")
-  uint32 timestamp = 3;   // Unix epoch seconds (UTC)
+  uint64 timestamp = 3;   // Unix epoch milliseconds (UTC)
   string channel = 4;     // channel name (ASCII, no uppercase)
   bytes reply_to = 5;     // 6 bytes or empty (no reply)
   string body = 6;        // UTF-8 message text
   uint32 seq = 7;         // per-node sequence number; 0 = not set
+  string author = 8;      // human-readable display name (optional)
 }
 ```
 
@@ -79,11 +81,12 @@ message Msg {
 |-------|------|-------------|
 | `id` | bytes | Exactly 6 bytes |
 | `from_node` | string | Radio callsign |
-| `timestamp` | uint32 | Unix epoch seconds (UTC) |
+| `timestamp` | uint64 | Unix epoch milliseconds (UTC) |
 | `channel` | string | ASCII, no uppercase letters |
 | `reply_to` | bytes | 6 bytes if replying, empty otherwise |
 | `body` | string | UTF-8 |
 | `seq` | uint32 | >= 1 if set; 0 means unset |
+| `author` | string | Human-readable display name (optional) |
 
 ### 3.2 FRAG (Fragment)
 
@@ -92,7 +95,7 @@ message Frag {
   bytes msg_id = 1;       // 6 bytes — ID of the message being fragmented
   uint32 idx = 2;         // fragment index (0-based)
   uint32 total = 3;       // total number of fragments
-  bytes data = 4;         // raw protobuf bytes of the Msg
+  bytes data = 4;         // raw protobuf bytes of the fragmented frame
 }
 ```
 
@@ -100,33 +103,63 @@ message Frag {
 |-------|------|-------------|
 | `msg_id` | bytes | 6 bytes |
 | `idx` | uint32 | 0 <= idx < total |
-| `total` | uint32 | > 0 |
-| `data` | bytes | Raw serialized `Msg` chunk (NOT base64) |
+| `total` | uint32 | > 0, MUST NOT exceed 255 |
+| `data` | bytes | Raw serialized frame chunk (NOT base64) |
 
-**What `data` contains:** The `Msg` is serialized to protobuf bytes, split into
-chunks, and each chunk placed directly in a FRAG's `data` field. No base64 encoding.
+**What `data` contains:** The complete frame (MSG, SVEC, REQ, or another non-FRAG frame) is serialized to protobuf bytes, optionally wrapped in a payload encoding, then split into chunks. Each chunk is placed directly in a FRAG's `data` field. No base64 encoding. A FRAG frame is never fragmented again.
 
 ### 3.3 SVEC (State Vector)
 
 ```protobuf
 message Svec {
-  string from_node = 1;   // broadcasting node's callsign
-  map<string, uint32> vector = 2;  // callsign → highest contiguous seq
+  string              from_node = 1;
+  map<string, bytes>  bloom_filters = 2;     // node -> full bloom filter bytes
+  map<string, bytes>  bloom_deltas = 3;      // node -> delta bloom filter bytes
+  map<string, uint64> delta_seq = 4;         // node -> delta sequence number
 }
 ```
 
 | Field | Type | Constraints |
 |-------|------|-------------|
 | `from_node` | string | Non-empty |
-| `vector` | map | All values >= 0 |
+| `bloom_filters` | map<string, bytes> | Full bloom filters per node |
+| `bloom_deltas` | map<string, bytes> | Delta (incremental) bloom filters per node |
+| `delta_seq` | map<string, uint64> | Delta sequence numbers per node |
+
+Bloom filters are raw `bytes` on the protobuf wire. Base64 appears only in internal
+dictionary/queue representations and must not be documented as the protobuf wire encoding.
+
+### 3.4 REQ (Request)
+
+```protobuf
+message Req {
+  string from_node = 1;
+  string target_node = 2;
+  repeated bytes message_ids = 3;        // Specific message IDs to request
+  repeated DeltaGap missing_deltas = 4;  // Missing delta sequence ranges
+}
+
+message DeltaGap {
+  string node = 1;
+  uint64 start_seq = 2;
+  uint64 end_seq = 3;
+}
+```
+
+| Field | Type | Constraints |
+|-------|------|-------------|
+| `from_node` | string | Requesting node's callsign |
+| `target_node` | string | Node being asked |
+| `message_ids` | repeated bytes | 6-byte message IDs to fetch |
+| `missing_deltas` | repeated DeltaGap | Inclusive delta sequence ranges to fetch |
 
 ---
 
 ## 4. Message ID Generation
 
 ```
-input  = from_node (UTF-8 bytes)
-       + timestamp (4 bytes, big-endian uint32 epoch)
+input  = sender (UTF-8 bytes)
+       + timestamp (8 bytes, big-endian uint64 epoch milliseconds)
        + body (UTF-8 bytes)
 hash   = SHA-256(input)
 id     = first 6 bytes of hash
@@ -136,71 +169,154 @@ id     = first 6 bytes of hash
 - **Display format:** 12 lowercase hex characters
 - **Collision resistance:** 48 bits (sufficient for low-volume packet radio)
 
-The same body from the same node at the same second produces the same ID
+**Sender selection:** For locally authored messages with a nonempty `author` field,
+the `author` value (rather than the `from_node` callsign) is used as the sender
+input to the ID hash. This allows a human-readable display name to participate
+in message identity.
+
+The same body from the same sender at the same millisecond produces the same ID
 (intentional deduplication for retransmissions).
 
 ---
 
 ## 5. Timestamp Format
 
-**Wire format:** `uint32` Unix epoch seconds (UTC). Valid range: 0 to 4,294,967,295
-(year 2106).
+**Wire format:** `uint64` Unix epoch milliseconds (UTC). Valid range covers
+approximately year 292,000,000,000.
 
-**API/Display format:** ISO 8601 `YYYYMMDDTHHMMSSZ` (16 characters, UTC).
-Conversion between epoch and ISO happens at the protocol boundary.
+**API/Display format:** ISO 8601 `YYYYMMDDTHHMMSS.sssZ` (millisecond precision,
+23 characters, UTC). Conversion between epoch and ISO happens at the protocol
+boundary. The wire format is authoritative.
 
 ---
 
-## 6. Synchronization (SVEC Protocol)
+## 6. Synchronization (Bloom Filter SVEC Protocol)
 
-Nodes periodically broadcast SVEC frames containing their vector clock: the highest
-contiguous sequence number per originating node.
+Nodes periodically broadcast SVEC frames containing bloom filters representing
+their message stores, enabling store-and-forward propagation without a central
+server.
 
-**On receiving an SVEC frame:**
+### 6.1 Bloom Filter Representation
 
-For each node in the union of local and remote vectors:
-1. If `local_seq > remote_seq`: the remote is missing messages.
-2. Fetch all local messages from that node with `seq > remote_seq`.
-3. Queue those messages for transmission (broadcast to the network).
-4. Skip messages whose `from_node` equals the SVEC sender (prevents echo loops).
+Each node maintains a bloom filter per represented node (callsign). A bloom filter
+is a compact probabilistic set membership structure: `bytes` on the wire, with
+membership tests that may yield false positives but never false negatives.
 
-**Sequence numbers:**
-- Each node maintains a monotonic counter for its own outgoing messages.
-- New messages are assigned `MAX(seq) + 1` for the local callsign.
-- The vector clock reports the **highest contiguous sequence** per node.
+- **Full filter:** Complete representation of all message IDs known for a node.
+- **Delta filter:** Only message IDs added since the last full filter.
+- **Delta sequence (`delta_seq`):** Monotonically increasing counter per node,
+  incremented only when a nonempty delta filter is emitted. Full filters reset
+  the sequence to 1 for that node.
 
-**Empty vectors:**
-- A node with no messages broadcasts an SVEC with an empty vector map.
-- On receiving an empty SVEC, other nodes push all their known messages.
+Up to 100 delta-history entries per node are retained for gap recovery.
+
+### 6.2 Sync Algorithm
+
+On receiving an SVEC frame from a remote node:
+
+1. For each node represented in the received SVEC:
+   a. Let `local_filter` be the local cumulative bloom filter for that node.
+   b. Let `remote_filter` be the full bloom filter (`bloom_filters`) from the SVEC.
+   c. If the SVEC contains a delta filter (`bloom_deltas`) and its `delta_seq`
+      is the expected next sequence for that node:
+      - Merge the delta into `local_filter`.
+      - Push locally held message IDs that the updated `local_filter` does not
+        contain.
+      - Advance the expected delta sequence.
+      - If the delta sequence is NOT the expected next (a gap):
+        - Emit a REQ for the missing inclusive range (`missing_deltas`).
+        - Do NOT merge the out-of-order delta immediately; wait for the gap
+          to be filled.
+   c. If only a full filter is present (or no delta baseline exists):
+      - Replace `local_filter` with the full filter.
+      - Push locally held message IDs that the new `local_filter` does not contain.
+      - Reset the expected delta sequence for that node to 1.
+   d. If the remote filter is empty for a known node:
+      - Advertise an empty filter once; do not push messages for that node.
+2. For nodes known locally but absent from the remote SVEC:
+   - If the local filter for that node is stale (not updated within the stale
+     window, default 6 hours), omit it from future SVECs.
+3. Skip pushing messages whose `from_node` equals the SVEC sender (echo prevention).
+
+### 6.3 Full vs. Delta Sync
+
+- A **full filter** is sent on first contact/startup for a node and periodically
+  under `full_sync_interval` (default: every 60 SVECs).
+- **Delta filters** contain only new message IDs since the last full filter.
+- The sequence advances only when a nonempty delta is emitted; full filters reset
+  delta sequencing.
+- Receivers maintain cumulative filters per peer/node and push locally held IDs
+  that the remote filter does not contain.
+
+### 6.4 Backoff and Activity
+
+SVEC broadcast interval uses **linear backoff**:
+- Base interval (default 60s), then base+base, base+2×base, … up to max interval
+  (default 120s).
+- Any receive activity (MSG, FRAG, SVEC, or REQ frame) since the previous
+  heartbeat restores the base interval for the next tick.
+- A callsign-derived channel phase plus randomized send delays distribute
+  transmissions across the shared medium.
+
+### 6.5 REQ Handling
+
+- **Message-ID REQs** (specific IDs): answered by the push manager from local storage.
+- **Delta-gap REQs** (missing delta sequences): answered from retained delta history
+  with delta SVECs.
+- Invalid or out-of-range requests are silently ignored.
 
 ---
 
 ## 7. Fragmentation and Reassembly
 
-### Fragmentation (sender side)
+RFMP has **two distinct fragmentation paths**:
 
-1. Serialize the `Msg` to protobuf bytes (raw, not wrapped in `Frame`).
+### 7.1 Message Fragmentation (`FragmentMessage`)
+
+Applies to locally originated MSG frames before they enter the transmission pipeline:
+
+1. Serialize the `Msg` to protobuf bytes (raw Msg encoding, NOT wrapped in `Frame`).
 2. If `len(serialized) <= fragment_threshold`: wrap in `Frame{msg: ...}` and send.
-3. Otherwise, split serialized bytes into chunks of `fragment_size` bytes.
-4. Each chunk becomes a `Frag` with sequential `idx` values and the same `total`.
+3. Otherwise, split serialized bytes into chunks of `fragment_size = threshold - 15`.
+4. Each chunk becomes a `Frag` with sequential `idx` and shared `msg_id` (the MSG ID).
+5. Wrap each `Frag` in `Frame{frag: ...}` and transmit.
 
-**Fragment size calculation:**
-```
-fragment_size = threshold - 15  (protobuf Frag overhead)
-total_fragments = ceil(len(serialized_msg) / fragment_size)
-```
+### 7.2 Generic Frame Fragmentation (`FragmentFrame`)
 
-### Reassembly (receiver side)
+Applies to **any non-FRAG frame** (MSG, SVEC, REQ) entering the transmission queue:
+
+1. The frame is protobuf-encoded as a complete `Frame` message.
+2. Optional payload encoding is applied (adds single-byte wire ID prefix).
+3. The resulting bytes are split into chunks of `fragment_size = threshold - 15`.
+4. Each chunk becomes a `Frag`:
+   - For MSG: `msg_id` is the MSG ID.
+   - For non-MSG: `msg_id` is derived from the encoded frame hash with the high
+     bit set (to avoid collision with MSG IDs).
+5. Wrap each `Frag` in `Frame{frag: ...}` and transmit sequentially.
+6. Already-FRAG frames are **never** fragmented again.
+
+### 7.3 Common Parameters
+
+| Parameter | Value |
+|-----------|-------|
+| Fragment index | Zero-based |
+| Fragment size | `threshold - 15` (minimum 1 byte payload) |
+| Max fragments | 255 (receivers reject `total > 255`) |
+| Collector timeout | 5 minutes from first fragment (cleanup runs periodically) |
+
+### 7.4 Reassembly (Receiver Side)
 
 1. On receiving a FRAG, look up or create a collector keyed by `msg_id`.
-2. Reject if `frag.total != collector.total` (inconsistency).
-3. Reject if `frag.idx` already received (duplicate).
-4. Store fragment data indexed by `idx`.
-5. When all fragments received:
-   - Concatenate in index order (0, 1, 2, ...).
-   - Unmarshal as a `Msg` protobuf message.
+2. Validate: `frag.total` matches collector's expected total.
+3. Validate: `frag.idx` not already received.
+3. Store fragment data indexed by `idx`.
+4. When all fragments received:
+   - Concatenate in index order.
+   - Unwrap any payload encoding.
+   - Unmarshal as a `Frame` protobuf message.
    - If unmarshal fails, discard.
-6. Collector timeout: 5 minutes from first fragment received.
+   - Process the reassembled frame as if received whole.
+5. Collectors expire 5 minutes after first sight; cleanup is periodic.
 
 ---
 
@@ -330,11 +446,13 @@ These represent 30-50% savings over the previous text-based wire format (v0.3).
 
 ## 12. Conformance Testing
 
-The file `test_vectors.json` in this repository contains machine-readable test vectors
-covering protocol layers: protobuf encoding/decoding, message ID generation,
-fragmentation, KISS byte-stuffing, and AX.25 address encoding.
+The file `test_vectors.json` in this repository contains **legacy** test vectors
+covering an earlier protocol version (RFMP v0.4, vector-clock SVEC). It does NOT
+cover current fields: bloom filters (`bloom_filters`, `bloom_deltas`, `delta_seq`),
+REQ/DeltaGap, MSG `author` (field 8), uint64 timestamps, or generic frame
+fragmentation. Unit tests separately exercise some current bloom/REQ behavior,
+but that is not the same as cross-language test-vector conformance.
 
-An implementation is conformant if it:
-1. Produces byte-identical output for all encoding vectors.
-2. Correctly decodes all valid vectors back to their specified field values.
-3. Rejects all invalid vectors listed in the `validation` section.
+Until current test vectors are regenerated and automated, the protocol docs and
+README must not present `test_vectors.json` as comprehensive current conformance
+coverage.
