@@ -1,15 +1,20 @@
 openapi: 3.1.0
 info:
   title: RFMP Daemon API
-  version: 0.5.0
+  version: 1.0.0
   description: |
     HTTP and WebSocket API for the RFMP (RF Microblog Protocol) daemon.
     All endpoints return JSON. The WebSocket stream at /stream delivers
     real-time events as JSON frames.
 
+    The daemon version is available via GET /version.
+
 servers:
   - url: http://localhost:8080
     description: Default local daemon
+
+# The daemon currently exposes an unauthenticated local API.
+security: []
 
 paths:
   /health:
@@ -63,6 +68,11 @@ paths:
             maximum: 1000
             default: 100
           description: Maximum messages to return
+        - name: before
+          in: query
+          schema:
+            type: string
+          description: Return messages before this ID (for pagination)
       responses:
         '200':
           description: List of messages (newest first)
@@ -83,7 +93,7 @@ paths:
             schema:
               $ref: '#/components/schemas/SendMessageRequest'
       responses:
-        '200':
+        '201':
           description: Message accepted and queued for transmission
           content:
             application/json:
@@ -149,7 +159,7 @@ paths:
                   type: string
                   pattern: '^[a-z0-9_-]{1,20}$'
       responses:
-        '200':
+        '201':
           description: Channel created
           content:
             application/json:
@@ -206,6 +216,7 @@ paths:
           schema:
             type: integer
             minimum: 1
+            maximum: 8760
             default: 24
           description: Only nodes seen within this many hours
       responses:
@@ -265,6 +276,206 @@ paths:
                   full_callsign:
                     type: string
 
+  /config:
+    get:
+      summary: Get full configuration
+      operationId: getConfig
+      responses:
+        '200':
+          description: Full daemon configuration (includes daemon-internal fields)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
+
+    put:
+      summary: Update configuration (selective merge)
+      operationId: putConfig
+      description: |
+        Updates configuration by merging the provided fields.
+        Only fields present in the request are updated; others retain current values.
+        Returns the merged configuration after validation and persistence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigUpdate'
+      responses:
+        '200':
+          description: Merged configuration after validation and persistence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
+        '422':
+          description: Validation error (e.g., missing required callsign)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Encoding validation or configuration persistence error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /config/encoding:
+    get:
+      summary: Get current and available payload encodings
+      operationId: getEncoding
+      responses:
+        '200':
+          description: Current encoding and list of available encodings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current:
+                    type: string
+                  available:
+                    type: array
+                    items:
+                      type: string
+
+    put:
+      summary: Change payload encoding
+      operationId: putEncoding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Encoding changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: updated
+                  name:
+                    type: string
+                  applied:
+                    type: boolean
+                    example: true
+        '422':
+          description: Unknown encoding name
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /shutdown:
+    post:
+      summary: Shutdown host
+      operationId: shutdown
+      description: Requests a host shutdown (shutdown -h now), not merely daemon termination.
+      responses:
+        '200':
+          description: Shutdown initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: shutting down
+        '405':
+          description: Method not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /version:
+    get:
+      summary: Get daemon version
+      operationId: getVersion
+      responses:
+        '200':
+          description: Version and commit information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: string
+
+  /update/check:
+    get:
+      summary: Check for latest release
+      operationId: checkUpdate
+      responses:
+        '200':
+          description: Update availability
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: string
+                    enum: ['true', 'false']
+                  latest_version:
+                    type: string
+                  download_url:
+                    type: string
+                  notes:
+                    type: string
+        '500':
+          description: Failed to check for updates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+
+  /update/install:
+    post:
+      summary: Download and install latest release
+      operationId: installUpdate
+      description: |
+        Downloads the update and attempts service/process restart.
+        The binary is replaced on disk and the service is restarted.
+      responses:
+        '200':
+          description: Update installed, service will restart
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: installed
+                  message:
+                    type: string
+                    example: Update installed. Service will restart.
+        '500':
+          description: Update failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+
   /stream:
     get:
       summary: WebSocket event stream
@@ -321,8 +532,7 @@ components:
           description: Sender callsign (e.g. N0CALL-1)
           example: N0CALL
         author:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: Human-readable author name (if set)
           example: Doug
         timestamp:
@@ -333,8 +543,7 @@ components:
           type: string
           example: general
         reply_to:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: ID of the message being replied to
         body:
           type: string
@@ -344,10 +553,12 @@ components:
           format: date-time
           description: When the daemon received this message
         transmitted_at:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: When the message was transmitted over RF
+        seq:
+          type: [integer, 'null']
+          description: Per-node sequence number (omitted when absent)
 
     SendMessageRequest:
       type: object
@@ -363,12 +574,10 @@ components:
           maxLength: 10000
           description: Message text
         reply_to:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: ID of message to reply to
         author:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: Display name for the sender
 
     Channel:
@@ -399,9 +608,8 @@ components:
           type: string
           format: date-time
         last_sync:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
         message_count:
           type: integer
         sync_count:
@@ -427,10 +635,10 @@ components:
       properties:
         version:
           type: string
-          example: "0.3.0"
+          example: "0.7.1"
         uptime_seconds:
           type: number
-        connected_to_direwolf:
+        connected_to_kiss:
           type: boolean
         node_callsign:
           type: string
@@ -465,6 +673,8 @@ components:
       properties:
         detail:
           type: string
+        error:
+          type: string
 
     WebSocketEvent:
       type: object
@@ -476,3 +686,140 @@ components:
           description: Event type
         data:
           $ref: '#/components/schemas/Message'
+
+    ConfigUpdate:
+      type: object
+      description: |
+        Optional configuration fields to merge. Omitted fields retain their
+        current values. Only fields accepted by the settings API are included.
+      properties:
+        node:
+          type: object
+          properties:
+            callsign:
+              type: string
+            ssid:
+              type: integer
+        network:
+          type: object
+          properties:
+            kiss_host:
+              type: string
+            kiss_port:
+              type: integer
+            offline_mode:
+              type: boolean
+        protocol:
+          type: object
+          properties:
+            fragment_threshold:
+              type: integer
+            payload_encoding:
+              type: string
+        timing:
+          type: object
+          properties:
+            base_delay:
+              type: number
+            jitter:
+              type: number
+        sync:
+          type: object
+          properties:
+            sync_interval:
+              type: integer
+            sync_interval_max:
+              type: integer
+        storage:
+          type: object
+          properties:
+            database_path:
+              type: string
+        logging:
+          type: object
+          properties:
+            level:
+              type: string
+            file:
+              type: string
+            max_size:
+              type: integer
+              description: Maximum log size in bytes
+            backup_count:
+              type: integer
+              description: Number of rotated backups; zero disables numbered backups
+
+    Config:
+      type: object
+      properties:
+        node:
+          type: object
+          properties:
+            callsign:
+              type: string
+            ssid:
+              type: integer
+        network:
+          type: object
+          properties:
+            kiss_host:
+              type: string
+            kiss_port:
+              type: integer
+            reconnect_interval:
+              type: integer
+            offline_mode:
+              type: boolean
+        protocol:
+          type: object
+          properties:
+            fragment_threshold:
+              type: integer
+            payload_encoding:
+              type: string
+        timing:
+          type: object
+          properties:
+            base_delay:
+              type: number
+            jitter:
+              type: number
+        sync:
+          type: object
+          properties:
+            sync_interval:
+              type: integer
+            sync_interval_max:
+              type: integer
+            full_sync_interval:
+              type: integer
+        storage:
+          type: object
+          properties:
+            database_path:
+              type: string
+        api:
+          type: object
+          properties:
+            host:
+              type: string
+            port:
+              type: integer
+            cors_origins:
+              type: array
+              items:
+                type: string
+        logging:
+          type: object
+          properties:
+            level:
+              type: string
+            file:
+              type: string
+            max_size:
+              type: integer
+            backup_count:
+              type: integer
+        daemon:
+          type: object
+          description: Internal daemon configuration (not persisted, informational only)

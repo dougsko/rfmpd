@@ -85,12 +85,19 @@ func NewFragmenter(threshold int) *Fragmenter {
 	}
 }
 
-func (f *Fragmenter) FragmentMessage(msg *MSG) []*FRAG {
-	return f.FragmentFrame(msg.ID, EncodeMsgRaw(msg))
+// FragmentMessage fragments a MSG encoded in its complete Frame envelope.
+// Keeping the same payload representation as generic frame fragmentation lets
+// receivers use one reassembly and decoding path for every frame type.
+func (f *Fragmenter) FragmentMessage(msg *MSG) ([]*FRAG, error) {
+	encoded, err := Encode(msg)
+	if err != nil {
+		return nil, err
+	}
+	return f.FragmentFrame(msg.ID, encoded), nil
 }
 
-// FragmentFrame fragments any encoded frame bytes into FRAG frames.
-// Uses a special message ID with the high bit set to distinguish from MSG fragments.
+// FragmentFrame fragments encoded frame bytes into FRAG frames. Callers use
+// the MSG ID for MSG frames and a high-bit-marked hash ID for non-MSG frames.
 func (f *Fragmenter) FragmentFrame(messageID [6]byte, encoded []byte) []*FRAG {
 	if len(encoded) <= f.Threshold {
 		return nil
@@ -131,37 +138,6 @@ func (f *Fragmenter) ReassembleFrame(messageID [6]byte, totalFragments int, frag
 		result = append(result, data...)
 	}
 	return result
-}
-
-func (f *Fragmenter) AddFragment(frag *FRAG) (isNew bool, reassembled *MSG) {
-	if frag.Total > MaxFragments {
-		return false, nil
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	key := IDToHex(frag.MessageID)
-	collector, ok := f.Collectors[key]
-	if !ok {
-		collector = NewFragmentCollector(frag.MessageID, frag.Total)
-		f.Collectors[key] = collector
-	}
-
-	isNew = collector.AddFragment(frag)
-
-	if collector.IsComplete() {
-		data := collector.Reassemble()
-		if data != nil {
-			msg, err := DecodeMsgRaw(data)
-			if err == nil {
-				delete(f.Collectors, key)
-				return isNew, msg
-			}
-		}
-	}
-
-	return isNew, nil
 }
 
 // AddFragmentGeneric adds a fragment and reassembles any frame type.

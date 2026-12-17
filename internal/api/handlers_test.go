@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -24,6 +25,7 @@ type mockDaemon struct {
 	lastChannel string
 	lastBody    string
 	savedConfig *config.Config
+	fullConfig  *config.Config
 }
 
 func (m *mockDaemon) SendMessage(channel, body string, replyTo *string, author *string) (map[string]interface{}, error) {
@@ -63,6 +65,9 @@ func (m *mockDaemon) GetDB() interface{} {
 }
 
 func (m *mockDaemon) GetFullConfig() *config.Config {
+	if m.fullConfig != nil {
+		return m.fullConfig
+	}
 	return config.DefaultConfig()
 }
 
@@ -433,6 +438,88 @@ func TestHandleConfigPersistsAllEditableFields(t *testing.T) {
 	}
 	if cfg.Logging.File != "" || cfg.Logging.MaxSize != 10485760 || cfg.Logging.BackupCount != 0 {
 		t.Errorf("logging settings not saved: %+v", cfg.Logging)
+	}
+}
+
+func TestHandleConfigSelectiveMergePreservesOmittedFields(t *testing.T) {
+	s, daemon := newTestServer()
+	existing := config.DefaultConfig()
+	existing.Node.SSID = 7
+	existing.Network.KISSHost = "192.0.2.10"
+	existing.Network.OfflineMode = true
+	existing.Network.ReconnectInterval = 19
+	existing.Protocol.FragmentThreshold = 456
+	existing.Timing.BaseDelay = 1.25
+	existing.Timing.Jitter = 2.5
+	existing.Sync.FullSyncInterval = 60
+	existing.Logging.File = "/tmp/keep-rfmpd.log"
+	existing.Logging.BackupCount = 9
+	existing.API.Port = 9999
+	daemon.fullConfig = existing
+
+	req := httptest.NewRequest("PUT", "/config", strings.NewReader(`{"node":{"callsign":" w1aw "}}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+
+	if w.Code != 200 {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	expected := *existing
+	expected.Node.Callsign = "W1AW"
+	if daemon.savedConfig == nil {
+		t.Fatal("expected config to be saved")
+	}
+	if !reflect.DeepEqual(*daemon.savedConfig, expected) {
+		t.Errorf("selective merge changed omitted fields:\n got: %+v\nwant: %+v", *daemon.savedConfig, expected)
+	}
+
+	var response config.Config
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode merged config response: %v", err)
+	}
+	if !reflect.DeepEqual(response, expected) {
+		t.Errorf("response is not merged config:\n got: %+v\nwant: %+v", response, expected)
+	}
+}
+
+func TestHandleConfigAppliesExplicitZeroValues(t *testing.T) {
+	s, daemon := newTestServer()
+	existing := config.DefaultConfig()
+	existing.Node.SSID = 9
+	existing.Network.OfflineMode = true
+	existing.Timing.BaseDelay = 2.5
+	existing.Timing.Jitter = 3.5
+	existing.Logging.File = "/tmp/keep-rfmpd.log"
+	existing.Logging.BackupCount = 8
+	daemon.fullConfig = existing
+
+	body := `{
+		"node": {"ssid": 0},
+		"network": {"offline_mode": false},
+		"timing": {"base_delay": 0, "jitter": 0},
+		"logging": {"file": "", "backup_count": 0}
+	}`
+	req := httptest.NewRequest("PUT", "/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+
+	if w.Code != 200 {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	cfg := daemon.savedConfig
+	if cfg == nil {
+		t.Fatal("expected config to be saved")
+	}
+	if cfg.Node.SSID != 0 || cfg.Network.OfflineMode {
+		t.Errorf("explicit node/network zero values not applied: %+v %+v", cfg.Node, cfg.Network)
+	}
+	if cfg.Timing.BaseDelay != 0 || cfg.Timing.Jitter != 0 {
+		t.Errorf("explicit timing zero values not applied: %+v", cfg.Timing)
+	}
+	if cfg.Logging.File != "" || cfg.Logging.BackupCount != 0 {
+		t.Errorf("explicit logging zero values not applied: %+v", cfg.Logging)
 	}
 }
 

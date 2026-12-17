@@ -305,7 +305,11 @@ func (d *Daemon) handleMSG(msg *protocol.MSG) {
 	// Spread the rebroadcast out. A quick rebroadcast would go right back
 	// over the air while the sender is still finishing its own frame.
 	delay := d.Timing.CalculateRebroadcastDelay() + d.Timing.CalculateRandomDelay(rebroadcastJitter)
-	frags := d.Fragmenter.FragmentMessage(msg)
+	frags, err := d.Fragmenter.FragmentMessage(msg)
+	if err != nil {
+		d.Logger.Error("Failed to encode message for fragmentation", "id", msgIDHex, "error", err)
+		return
+	}
 	if len(frags) > 0 {
 		for i, frag := range frags {
 			fragData, err := json.Marshal(frag.ToDict())
@@ -484,7 +488,10 @@ func (d *Daemon) SendMessage(channel, body string, replyTo *string, author *stri
 		}
 	}
 
-	frags := d.Fragmenter.FragmentMessage(msg)
+	frags, err := d.Fragmenter.FragmentMessage(msg)
+	if err != nil {
+		return nil, err
+	}
 	if len(frags) > 0 {
 		for i, frag := range frags {
 			frameData, _ := json.Marshal(frag.ToDict())
