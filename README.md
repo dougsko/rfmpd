@@ -121,11 +121,16 @@ The script:
 **You must install and configure a KISS TNC (Direwolf, modem73, etc.) separately.**
 
 ### Manual binary install
+Current releases provide the daemon as a standalone Linux binary for amd64 and
+arm64; no archive extraction is needed.
 ```bash
-# Download release for your architecture from GitHub Releases page
-ARCH=amd64  # or arm64, armv7
-# Visit https://github.com/dougsko/rfmpd/releases for exact asset names
+ARCH=amd64  # or arm64
+TMP=$(mktemp)
+curl -fsSL "https://github.com/dougsko/rfmpd/releases/latest/download/rfmpd-linux-${ARCH}" -o "$TMP"
+sudo install -m 0755 "$TMP" /usr/local/bin/rfmpd
+rm -f "$TMP"
 ```
+Build from source below if you also need `rfmp-display` or another architecture.
 
 ### Build from source
 ```bash
