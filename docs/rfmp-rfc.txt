@@ -43,8 +43,10 @@ Table of Contents
    6.  Timestamps ........................................... 13
    7.  Sequence Numbers ..................................... 14
    8.  Fragmentation and Reassembly ......................... 15
-       8.1.  Fragmentation Algorithm ........................ 15
-       8.2.  Reassembly Algorithm ........................... 16
+       8.1.  Message Fragmentation .......................... 15
+       8.2.  Generic Frame Fragmentation .................... 15
+       8.3.  Common Parameters .............................. 16
+       8.4.  Reassembly Algorithm ........................... 16
    9.  Synchronization (Bloom Filter SVEC Protocol) ......... 18
        9.1.  Bloom Filter Representation .................... 18
        9.2.  Sync Algorithm ................................. 19
@@ -358,7 +360,7 @@ Table of Contents
 
       bloom_deltas (field 3)
          OPTIONAL.  A map from callsign to the delta (incremental)
-         bloom filter bytes since the last full filter.
+         bloom filter bytes since the previous delta filter.
 
       delta_seq (field 4)
          OPTIONAL.  A map from callsign to the delta sequence
@@ -548,108 +550,69 @@ Table of Contents
 
 8.  Fragmentation and Reassembly
 
-   RFMP has **two distinct fragmentation paths**:
+   RFMP has two fragmentation entry points but one canonical
+   reassembled representation: a complete protobuf Frame, optionally
+   surrounded by the existing payload-encoding wrapper.  A raw,
+   unwrapped Msg is not a valid alternative FRAG payload representation.
 
-8.1.  Message Fragmentation (`FragmentMessage`)
+8.1.  Message Fragmentation (FragmentMessage)
 
-   Applies to locally originated MSG frames before they enter
-   the transmission pipeline:
+   For locally originated MSG frames before the transmission pipeline:
 
-   1. Serialize the Msg to protobuf bytes (raw Msg encoding,
-      NOT wrapped in a Frame envelope).
+   1. Serialize the MSG as a complete Frame{msg: ...} protobuf message.
+   2. If the encoded length is at most fragment_threshold, no early
+      fragmentation is needed; use the normal transmission-queue path.
+   3. Otherwise, pass the complete encoded Frame to FragmentFrame.
+   4. Split it into chunks of fragment_size = threshold - 15.
+   5. Create FRAG frames with zero-based sequential idx values, the
+      original MSG ID as msg_id, and the same total count.
+   6. Wrap each FRAG in Frame{frag: ...} and transmit sequentially with
+      inter-fragment timing delays (Section 10).
 
-   2. If len(serialized) <= fragment_threshold: wrap in
-      Frame{msg: ...} and send.  Stop here.
+8.2.  Generic Frame Fragmentation (FragmentFrame)
 
-   3. Compute total fragments:
+   For any non-FRAG frame (MSG, SVEC, or REQ) in the transmission queue:
 
-         total = ceil(len(serialized) / fragment_size)
-         fragment_size = threshold - 15
-
-      If total > 255, the message is too large to fragment.
-      Implementations SHOULD reject such messages at the API
-      level.
-
-   4. For i = 0 to total - 1:
-
-         start = i * fragment_size
-         end   = min(start + fragment_size, len(serialized))
-         chunk = serialized[start:end]
-
-      Create a FRAG frame:
-         msg_id = message ID (6 bytes)
-         idx    = i
-         total  = total fragments
-         data   = chunk
-
-   5. Wrap each FRAG in Frame{frag: ...} and transmit
-      sequentially with inter-fragment timing delays
-      (Section 10).
-
-8.2.  Generic Frame Fragmentation (`FragmentFrame`)
-
-   Applies to **any non-FRAG frame** (MSG, SVEC, REQ) entering
-   the transmission queue:
-
-   1. The frame is protobuf-encoded as a complete Frame message.
-   2. Optional payload encoding is applied (adds single-byte wire
-      ID prefix).
-   3. The resulting bytes are split into chunks of
+   1. Protobuf-encode the complete Frame.
+   2. Apply optional payload encoding, adding a single-byte wire ID
+      prefix.
+   3. Split the resulting bytes into chunks of
       fragment_size = threshold - 15.
-   4. Each chunk becomes a FRAG:
-      - For MSG: msg_id is the MSG ID.
-      - For non-MSG: msg_id is derived from the encoded frame
-        hash with the high bit set (to avoid collision with MSG IDs).
+   4. For MSG, use the MSG ID as msg_id.  For non-MSG, derive msg_id
+      from the encoded-frame hash and set its high bit to reduce ID
+      collisions with MSG fragments.
    5. Wrap each FRAG in Frame{frag: ...} and transmit sequentially.
-   6. Already-FRAG frames are **never** fragmented again.
+   6. Never fragment an existing FRAG frame again.
+
+   Early MSG fragmentation therefore carries an unwrapped complete
+   Frame, while generic queue fragmentation can carry an encoded
+   complete Frame.  Both are handled by the same receiver algorithm;
+   no additional payload-format discriminator is required.
 
 8.3.  Common Parameters
 
-   | Parameter        | Value                                    |
-   |------------------|------------------------------------------|
-   | Fragment index   | Zero-based                               |
-   | Fragment size    | threshold - 15 (minimum 1 byte payload)  |
-   | Max fragments    | 255 (receivers reject total > 255)       |
-   | Collector timeout| 5 minutes from first fragment (cleanup   |
-   |                  | runs periodically)                       |
+   Fragment indexes are zero-based.  Fragment payload sizing uses
+   threshold - 15, with a minimum fragment size of one byte.  Receivers
+   reject total > 255.  Collectors expire five minutes after first
+   sight; cleanup is periodic, so removal need not occur exactly at the
+   timeout boundary.
 
 8.4.  Reassembly Algorithm (Receiver Side)
 
    On receiving a FRAG frame:
 
-   1. Look up or create a fragment collector keyed by msg_id.
-      If none exists, create one with:
-         - expected total from the frag.total field
-         - creation timestamp = now
-
-   2. Validate: if frag.total != collector.expected_total,
-      discard the fragment (inconsistent total count).
-
-   3. Validate: if a fragment with this idx has already been
-      received for this msg_id, discard (duplicate).
-
-   4. Store the fragment's data indexed by idx.
-
-   5. If all fragments are now present (count == total):
-
-      a. Concatenate data in index order: data[0] + data[1]
-         + ... + data[total-1].
-
-      b. Unwrap any payload encoding.
-
-      c. Unmarshal the concatenated bytes as a Frame protobuf
-         message.
-
-      d. If unmarshaling fails, discard the entire collector.
-
-      e. If successful, process the reassembled frame as if it
-         were received whole.  Delete the collector.
-
-   6. Collectors that have not completed within 5 minutes of
-      creation MUST be discarded.  This timeout prevents
-      unbounded memory growth from lost fragments.  Cleanup runs
-      periodically, so do not promise removal at exactly the
-      five-minute boundary.
+   1. Look up or create a fragment collector keyed by msg_id, with the
+      expected total from frag.total and creation timestamp set to now.
+   2. Discard a fragment whose total differs from the expected total or
+      whose idx was already received.
+   3. Store fragment data indexed by idx.
+   4. When all fragments are present, concatenate data in index order.
+   5. Unwrap the optional payload encoding, if present.
+   6. Unmarshal the result as a complete Frame protobuf message.  If
+      unwrapping or unmarshaling fails, discard the reassembled data.
+   7. Process the decoded frame as if it had been received whole and
+      delete the collector.
+   8. Discard incomplete collectors after the five-minute timeout.
 
 9.  Synchronization (Bloom Filter SVEC Protocol)
 
@@ -659,18 +622,19 @@ Table of Contents
 
 9.1.  Bloom Filter Representation
 
-   Each node maintains a bloom filter per represented node
-   (callsign).  A bloom filter is a compact probabilistic set
-   membership structure: bytes on the wire, with membership tests
-   that may yield false positives but never false negatives.
+   Each node maintains a bloom filter per represented node (callsign).
+   A bloom filter is a compact probabilistic set membership structure:
+   bytes on the wire, with membership tests that may yield false
+   positives but never false negatives.  Receivers maintain cumulative
+   filters per sending peer and represented node to track peer state.
 
-   - Full filter: Complete representation of all message IDs
-     known for a node.
-   - Delta filter: Only message IDs added since the last full
-     filter.
-   - Delta sequence (delta_seq): Monotonically increasing counter
-     per node, incremented only when a nonempty delta filter is
-     emitted.  Full filters reset the sequence to 1 for that node.
+   - Full filter: Complete representation of all message IDs known for
+     a node.
+   - Delta filter: Only message IDs added since the previous delta,
+     not all IDs added since the last full filter.
+   - Delta sequence (delta_seq): Monotonically increasing counter per
+     node, incremented only when a nonempty delta filter is emitted.
+     Full filters restart sequencing so the next expected delta is 1.
 
    Up to 100 delta-history entries per node are retained for gap
    recovery.
@@ -679,59 +643,50 @@ Table of Contents
 
    On receiving an SVEC frame from a remote node:
 
-   1. For each node represented in the received SVEC:
-      a. Let local_filter be the local cumulative bloom filter
-         for that node.
-      b. Let remote_filter be the full bloom filter (bloom_filters)
-         from the SVEC.
-      c. If the SVEC contains a delta filter (bloom_deltas) and
-         its delta_seq is the expected next sequence for that
-         node:
-         - Merge the delta into local_filter.
-         - Push locally held message IDs that the updated
-           local_filter does not contain.
-         - Advance the expected delta sequence.
-         - If the delta sequence is NOT the expected next (a gap):
-           - Emit a REQ for the missing inclusive range
-             (missing_deltas).
-           - Do NOT merge the out-of-order delta immediately;
-             wait for the gap to be filled.
-      c. If only a full filter is present (or no delta baseline
-         exists):
-         - Replace local_filter with the full filter.
-         - Push locally held message IDs that the new local_filter
-           does not contain.
-         - Reset the expected delta sequence for that node to 1.
-      d. If the remote filter is empty for a known node:
-         - Advertise an empty filter once; do not push messages
-           for that node.
-   2. For nodes known locally but absent from the remote SVEC:
-      - If the local filter for that node is stale (not updated
-        within the stale window, default 6 hours), omit it from
-        future SVECs.
-   3. Skip pushing messages whose from_node equals the SVEC
-      sender (echo prevention).
+   1. For each represented node, let cumulative_filter be the per-peer
+      filter tracking what the sending peer knows about that node.
+   2. For a delta with the expected next sequence, merge the delta into
+      cumulative_filter, push locally held IDs absent from the updated
+      filter, and advance the expected sequence.
+   3. For a delta sequence greater than the expected next sequence,
+      emit a REQ for the missing inclusive range.
+      Do not immediately merge the out-of-order delta that exposed the
+      gap.  Ignore stale deltas; a delta with no baseline can establish
+      the baseline.
+   4. When processing a full filter:
+      - Use the received full filter to identify and push locally held
+        IDs that the remote peer does not contain.
+      - Merge the received full filter into cumulative_filter; do not
+        replace the existing cumulative filter.  Create a compatible
+        filter first if necessary or if the size changed.
+      - Reset the expected delta sequence for that node to 1.
+   5. Treat an empty or all-zero full filter as an empty remote set.
+      Identify and push locally held IDs for that represented node;
+      an empty filter does not suppress synchronization.
+   6. Omit stale locally known nodes from future SVECs after the stale
+      window (default six hours).
+   7. Skip messages whose from_node equals the SVEC sender.
 
 9.3.  Echo Prevention
 
-   When processing an SVEC from node X, an implementation
-   MUST NOT queue messages whose from_node equals X.
-
-   Rationale: Node X originated those messages and therefore
-   already has them.  Sending them back would waste airtime
-   and could create feedback loops.
+   When processing an SVEC from node X, an implementation MUST NOT
+   queue messages whose from_node equals X.  Node X originated those
+   messages and therefore already has them; returning them would waste
+   airtime and could create feedback loops.
 
 9.4.  Full vs. Delta Sync
 
-   - A full filter is sent on first contact/startup for a node
-     and periodically under full_sync_interval (default: every
-     60 SVECs).
-   - Delta filters contain only new message IDs since the last
-     full filter.
-   - The sequence advances only when a nonempty delta is emitted;
-     full filters reset delta sequencing.
-   - Receivers maintain cumulative filters per peer/node and push
-     locally held IDs that the remote filter does not contain.
+   A full filter is sent on first contact/startup for a node and
+   periodically under full_sync_interval (default: every 60 SVECs).
+   Delta filters contain only new message IDs since the previous delta.
+   The sequence advances only for a nonempty emitted delta; full
+   filters reset delta sequencing.
+
+   Receivers merge full and delta filters into cumulative filters per
+   peer/node and push locally held IDs that the remote filter does not
+   contain.  A sender with a known node but no stored IDs can advertise
+   an empty filter once; the receiver uses it to discover IDs the peer
+   lacks.
 
 9.5.  Backoff and Activity
 

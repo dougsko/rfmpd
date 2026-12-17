@@ -52,24 +52,6 @@ func Decode(data []byte) (Frame, error) {
 	return nil, ErrUnknownFrameType
 }
 
-// EncodeMsgRaw serializes a MSG directly (without the Frame wrapper) for fragmentation.
-func EncodeMsgRaw(msg *MSG) []byte {
-	data, err := proto.Marshal(msgToPB(msg))
-	if err != nil {
-		return nil
-	}
-	return data
-}
-
-// DecodeMsgRaw deserializes raw MSG bytes reassembled from fragments.
-func DecodeMsgRaw(data []byte) (*MSG, error) {
-	pbMsg := &pb.Msg{}
-	if err := proto.Unmarshal(data, pbMsg); err != nil {
-		return nil, ErrInvalidFrame
-	}
-	return msgFromPB(pbMsg)
-}
-
 func msgToPB(m *MSG) *pb.Msg {
 	pbMsg := &pb.Msg{
 		Id:        m.ID[:],
@@ -180,10 +162,10 @@ func svecToPB(s *SVEC) *pb.Svec {
 	}
 
 	return &pb.Svec{
-		FromNode:      s.FromNode,
-		BloomFilters:  bloomFilters,
-		BloomDeltas:   bloomDeltas,
-		DeltaSeq:      deltaSeq,
+		FromNode:     s.FromNode,
+		BloomFilters: bloomFilters,
+		BloomDeltas:  bloomDeltas,
+		DeltaSeq:     deltaSeq,
 	}
 }
 
@@ -210,10 +192,10 @@ func svecFromPB(p *pb.Svec) (*SVEC, error) {
 	}
 
 	return &SVEC{
-		FromNode:    p.FromNode,
-		BloomFull:   bloomFull,
-		BloomDelta:  bloomDelta,
-		DeltaSeq:    deltaSeq,
+		FromNode:   p.FromNode,
+		BloomFull:  bloomFull,
+		BloomDelta: bloomDelta,
+		DeltaSeq:   deltaSeq,
 	}, nil
 }
 

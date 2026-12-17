@@ -18,7 +18,10 @@ func TestFragmentMessageExceedsThreshold(t *testing.T) {
 	}
 
 	f := NewFragmenter(200)
-	frags := f.FragmentMessage(msg)
+	frags, err := f.FragmentMessage(msg)
+	if err != nil {
+		t.Fatalf("fragment message: %v", err)
+	}
 	if len(frags) == 0 {
 		t.Fatal("expected fragments")
 	}
@@ -47,7 +50,10 @@ func TestFragmentMessageBelowThreshold(t *testing.T) {
 	}
 
 	f := NewFragmenter(200)
-	frags := f.FragmentMessage(msg)
+	frags, err := f.FragmentMessage(msg)
+	if err != nil {
+		t.Fatalf("fragment message: %v", err)
+	}
 	if frags != nil {
 		t.Errorf("expected nil for short message, got %d frags", len(frags))
 	}
@@ -65,18 +71,15 @@ func TestFragmentReassembly(t *testing.T) {
 	}
 
 	f := NewFragmenter(200)
-	frags := f.FragmentMessage(msg)
+	frags, err := f.FragmentMessage(msg)
+	if err != nil {
+		t.Fatalf("fragment message: %v", err)
+	}
 	if len(frags) == 0 {
 		t.Fatal("expected fragments")
 	}
 
-	var reassembled *MSG
-	for _, frag := range frags {
-		_, r := f.AddFragment(frag)
-		if r != nil {
-			reassembled = r
-		}
-	}
+	reassembled := reassembleMSG(t, f, frags)
 
 	if reassembled == nil {
 		t.Fatal("expected reassembled message")
@@ -99,12 +102,12 @@ func TestFragmentCollectorDuplicate(t *testing.T) {
 		Data:      []byte("test"),
 	}
 
-	isNew, _ := f.AddFragment(frag)
+	isNew, _ := f.AddFragmentGeneric(frag)
 	if !isNew {
 		t.Error("first add should be new")
 	}
 
-	isNew, _ = f.AddFragment(frag)
+	isNew, _ = f.AddFragmentGeneric(frag)
 	if isNew {
 		t.Error("duplicate add should not be new")
 	}
@@ -122,19 +125,20 @@ func TestFragmentReassemblyOutOfOrder(t *testing.T) {
 	}
 
 	f := NewFragmenter(200)
-	frags := f.FragmentMessage(msg)
+	frags, err := f.FragmentMessage(msg)
+	if err != nil {
+		t.Fatalf("fragment message: %v", err)
+	}
 	if len(frags) < 2 {
 		t.Fatal("expected multiple fragments")
 	}
 
-	// Add in reverse order
-	var reassembled *MSG
-	for i := len(frags) - 1; i >= 0; i-- {
-		_, r := f.AddFragment(frags[i])
-		if r != nil {
-			reassembled = r
-		}
+	// Add in reverse order.
+	reversed := make([]*FRAG, len(frags))
+	for i := range frags {
+		reversed[len(frags)-1-i] = frags[i]
 	}
+	reassembled := reassembleMSG(t, f, reversed)
 
 	if reassembled == nil {
 		t.Fatal("expected reassembled message")
@@ -209,7 +213,7 @@ func TestFragmenterCleanupExpired(t *testing.T) {
 	f := NewFragmenter(200)
 	msgID := [6]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
 
-	f.AddFragment(&FRAG{MessageID: msgID, Idx: 0, Total: 3, Data: []byte("a")})
+	f.AddFragmentGeneric(&FRAG{MessageID: msgID, Idx: 0, Total: 3, Data: []byte("a")})
 
 	// Force expiration
 	key := IDToHex(msgID)
@@ -231,7 +235,7 @@ func TestFragmenterCleanupExpired(t *testing.T) {
 func TestFragmenterCleanupExpired_NoneExpired(t *testing.T) {
 	f := NewFragmenter(200)
 	msgID := [6]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
-	f.AddFragment(&FRAG{MessageID: msgID, Idx: 0, Total: 3, Data: []byte("a")})
+	f.AddFragmentGeneric(&FRAG{MessageID: msgID, Idx: 0, Total: 3, Data: []byte("a")})
 
 	expired := f.CleanupExpired()
 	if len(expired) != 0 {
@@ -243,11 +247,33 @@ func TestFragmenterAddFragment_TotalTooLarge(t *testing.T) {
 	f := NewFragmenter(200)
 	msgID := [6]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
 
-	isNew, msg := f.AddFragment(&FRAG{MessageID: msgID, Idx: 0, Total: 256, Data: []byte("a")})
+	isNew, data := f.AddFragmentGeneric(&FRAG{MessageID: msgID, Idx: 0, Total: 256, Data: []byte("a")})
 	if isNew {
 		t.Error("should reject fragment with total > MaxFragments")
 	}
-	if msg != nil {
-		t.Error("should not produce message")
+	if data != nil {
+		t.Error("should not produce reassembled data")
 	}
+}
+
+func reassembleMSG(t *testing.T, fragmenter *Fragmenter, frags []*FRAG) *MSG {
+	t.Helper()
+
+	var reassembled *MSG
+	for _, frag := range frags {
+		_, data := fragmenter.AddFragmentGeneric(frag)
+		if data == nil {
+			continue
+		}
+		frame, err := Decode(data)
+		if err != nil {
+			t.Fatalf("decode reassembled frame: %v", err)
+		}
+		msg, ok := frame.(*MSG)
+		if !ok {
+			t.Fatalf("reassembled frame type = %T, want *MSG", frame)
+		}
+		reassembled = msg
+	}
+	return reassembled
 }
