@@ -13,6 +13,9 @@ servers:
   - url: http://localhost:8080
     description: Default local daemon
 
+# The daemon currently exposes an unauthenticated local API.
+security: []
+
 paths:
   /health:
     get:
@@ -297,20 +300,22 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Config'
+              $ref: '#/components/schemas/ConfigUpdate'
       responses:
         '200':
-          description: Configuration saved
+          description: Merged configuration after validation and persistence
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    example: saved
+                $ref: '#/components/schemas/Config'
         '422':
           description: Validation error (e.g., missing required callsign)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Encoding validation or configuration persistence error
           content:
             application/json:
               schema:
@@ -681,6 +686,68 @@ components:
           description: Event type
         data:
           $ref: '#/components/schemas/Message'
+
+    ConfigUpdate:
+      type: object
+      description: |
+        Optional configuration fields to merge. Omitted fields retain their
+        current values. Only fields accepted by the settings API are included.
+      properties:
+        node:
+          type: object
+          properties:
+            callsign:
+              type: string
+            ssid:
+              type: integer
+        network:
+          type: object
+          properties:
+            kiss_host:
+              type: string
+            kiss_port:
+              type: integer
+            offline_mode:
+              type: boolean
+        protocol:
+          type: object
+          properties:
+            fragment_threshold:
+              type: integer
+            payload_encoding:
+              type: string
+        timing:
+          type: object
+          properties:
+            base_delay:
+              type: number
+            jitter:
+              type: number
+        sync:
+          type: object
+          properties:
+            sync_interval:
+              type: integer
+            sync_interval_max:
+              type: integer
+        storage:
+          type: object
+          properties:
+            database_path:
+              type: string
+        logging:
+          type: object
+          properties:
+            level:
+              type: string
+            file:
+              type: string
+            max_size:
+              type: integer
+              description: Maximum log size in bytes
+            backup_count:
+              type: integer
+              description: Number of rotated backups; zero disables numbered backups
 
     Config:
       type: object

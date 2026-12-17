@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dougsko/rfmpd/internal/config"
 	"github.com/dougsko/rfmpd/internal/encoding"
 	"github.com/gorilla/websocket"
 	"net/http"
@@ -387,6 +386,53 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type configUpdate struct {
+	Node     *nodeConfigUpdate     `json:"node"`
+	Network  *networkConfigUpdate  `json:"network"`
+	Protocol *protocolConfigUpdate `json:"protocol"`
+	Timing   *timingConfigUpdate   `json:"timing"`
+	Sync     *syncConfigUpdate     `json:"sync"`
+	Storage  *storageConfigUpdate  `json:"storage"`
+	Logging  *loggingConfigUpdate  `json:"logging"`
+}
+
+type nodeConfigUpdate struct {
+	Callsign *string `json:"callsign"`
+	SSID     *int    `json:"ssid"`
+}
+
+type networkConfigUpdate struct {
+	KISSHost    *string `json:"kiss_host"`
+	KISSPort    *int    `json:"kiss_port"`
+	OfflineMode *bool   `json:"offline_mode"`
+}
+
+type protocolConfigUpdate struct {
+	FragmentThreshold *int    `json:"fragment_threshold"`
+	PayloadEncoding   *string `json:"payload_encoding"`
+}
+
+type timingConfigUpdate struct {
+	BaseDelay *float64 `json:"base_delay"`
+	Jitter    *float64 `json:"jitter"`
+}
+
+type syncConfigUpdate struct {
+	SyncInterval *int `json:"sync_interval"`
+	MaxInterval  *int `json:"sync_interval_max"`
+}
+
+type storageConfigUpdate struct {
+	DatabasePath *string `json:"database_path"`
+}
+
+type loggingConfigUpdate struct {
+	Level       *string `json:"level"`
+	File        *string `json:"file"`
+	MaxSize     *int    `json:"max_size"`
+	BackupCount *int    `json:"backup_count"`
+}
+
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case "GET":
@@ -394,49 +440,79 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, cfg)
 	case "PUT":
 		existing := s.daemon.GetFullConfig()
-		var incoming config.Config
+		var incoming configUpdate
 		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 			writeJSON(w, 422, map[string]string{"detail": "invalid JSON: " + err.Error()})
 			return
 		}
-		// Merge the settings form over the existing configuration.
+
+		// Pointer-backed patch fields distinguish omitted values from explicit
+		// zero, false, and empty values. Decode and merge into a copy so those
+		// steps and callsign validation do not mutate the live configuration.
 		merged := *existing
-		if incoming.Node.Callsign != "" {
-			merged.Node.Callsign = strings.ToUpper(strings.TrimSpace(incoming.Node.Callsign))
+		merged.API.CORSOrigins = append([]string(nil), existing.API.CORSOrigins...)
+
+		if incoming.Node != nil {
+			if incoming.Node.Callsign != nil {
+				merged.Node.Callsign = strings.ToUpper(strings.TrimSpace(*incoming.Node.Callsign))
+			}
+			if incoming.Node.SSID != nil {
+				merged.Node.SSID = *incoming.Node.SSID
+			}
 		}
-		merged.Node.SSID = incoming.Node.SSID
-		if incoming.Network.KISSHost != "" {
-			merged.Network.KISSHost = incoming.Network.KISSHost
+		if incoming.Network != nil {
+			if incoming.Network.KISSHost != nil && *incoming.Network.KISSHost != "" {
+				merged.Network.KISSHost = *incoming.Network.KISSHost
+			}
+			if incoming.Network.KISSPort != nil && *incoming.Network.KISSPort > 0 {
+				merged.Network.KISSPort = *incoming.Network.KISSPort
+			}
+			if incoming.Network.OfflineMode != nil {
+				merged.Network.OfflineMode = *incoming.Network.OfflineMode
+			}
 		}
-		if incoming.Network.KISSPort > 0 {
-			merged.Network.KISSPort = incoming.Network.KISSPort
+		if incoming.Sync != nil {
+			if incoming.Sync.SyncInterval != nil && *incoming.Sync.SyncInterval > 0 {
+				merged.Sync.SyncInterval = *incoming.Sync.SyncInterval
+			}
+			if incoming.Sync.MaxInterval != nil && *incoming.Sync.MaxInterval > 0 {
+				merged.Sync.MaxInterval = *incoming.Sync.MaxInterval
+			}
 		}
-		merged.Network.OfflineMode = incoming.Network.OfflineMode
-		if incoming.Sync.SyncInterval > 0 {
-			merged.Sync.SyncInterval = incoming.Sync.SyncInterval
+		if incoming.Storage != nil && incoming.Storage.DatabasePath != nil && *incoming.Storage.DatabasePath != "" {
+			merged.Storage.DatabasePath = *incoming.Storage.DatabasePath
 		}
-		if incoming.Sync.MaxInterval > 0 {
-			merged.Sync.MaxInterval = incoming.Sync.MaxInterval
+		if incoming.Protocol != nil {
+			if incoming.Protocol.FragmentThreshold != nil && *incoming.Protocol.FragmentThreshold > 0 {
+				merged.Protocol.FragmentThreshold = *incoming.Protocol.FragmentThreshold
+			}
+			if incoming.Protocol.PayloadEncoding != nil && *incoming.Protocol.PayloadEncoding != "" {
+				merged.Protocol.PayloadEncoding = *incoming.Protocol.PayloadEncoding
+			}
 		}
-		if incoming.Storage.DatabasePath != "" {
-			merged.Storage.DatabasePath = incoming.Storage.DatabasePath
+		if incoming.Timing != nil {
+			if incoming.Timing.BaseDelay != nil {
+				merged.Timing.BaseDelay = *incoming.Timing.BaseDelay
+			}
+			if incoming.Timing.Jitter != nil {
+				merged.Timing.Jitter = *incoming.Timing.Jitter
+			}
 		}
-		if incoming.Protocol.FragmentThreshold > 0 {
-			merged.Protocol.FragmentThreshold = incoming.Protocol.FragmentThreshold
+		if incoming.Logging != nil {
+			if incoming.Logging.Level != nil && *incoming.Logging.Level != "" {
+				merged.Logging.Level = *incoming.Logging.Level
+			}
+			if incoming.Logging.File != nil {
+				merged.Logging.File = *incoming.Logging.File
+			}
+			if incoming.Logging.MaxSize != nil && *incoming.Logging.MaxSize > 0 {
+				merged.Logging.MaxSize = *incoming.Logging.MaxSize
+			}
+			if incoming.Logging.BackupCount != nil {
+				merged.Logging.BackupCount = *incoming.Logging.BackupCount
+			}
 		}
-		merged.Timing.BaseDelay = incoming.Timing.BaseDelay
-		merged.Timing.Jitter = incoming.Timing.Jitter
-		if incoming.Logging.Level != "" {
-			merged.Logging.Level = incoming.Logging.Level
-		}
-		merged.Logging.File = incoming.Logging.File
-		if incoming.Logging.MaxSize > 0 {
-			merged.Logging.MaxSize = incoming.Logging.MaxSize
-		}
-		merged.Logging.BackupCount = incoming.Logging.BackupCount
-		if incoming.Protocol.PayloadEncoding != "" {
-			merged.Protocol.PayloadEncoding = incoming.Protocol.PayloadEncoding
-		}
+
 		if merged.Node.Callsign == "" {
 			writeJSON(w, 422, map[string]string{"detail": "callsign is required"})
 			return
@@ -451,7 +527,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]string{"detail": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]string{"status": "saved"})
+		writeJSON(w, 200, &merged)
 	default:
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 	}
