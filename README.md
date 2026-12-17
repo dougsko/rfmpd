@@ -24,9 +24,9 @@
 │         │ audio + PTT                                     │ HTTP :8080    │    │
 │  ┌──────┴───────┐                               ┌─────────┴──────────┐    │
 │  │  Sound card  │                               │   Web UI / API    │    │
-│  │  (Digirig,   │                               │ (JS + WebSocket)  │    │
-│  │   QMX, etc.) │                               └───────────────────┘    │
-│  └──────────────┘                                                            │
+│  │  (Digirig,   │                               │ (vanilla JS +     │    │
+│  │   QMX, etc.) │                               │  WebSocket)       │    │
+│  └──────────────┘                               └───────────────────┘    │
 └────────────────────────────────────────────────────────────────────────────┘
                               │ RF (VHF/UHF/HF)
                          ┌────┴────┐
@@ -44,19 +44,19 @@
 
 ### Protocol (RFMP)
 - **Binary wire format**: Protocol Buffers (proto3) — 30–50% smaller than text-based v0.3
-- **Frame types**: `MSG` (messages), `FRAG` (fragmented messages), `SVEC` (state vectors), `REQ` (sync requests)
-- **Message IDs**: Deterministic SHA-256 (48-bit) from `from_node + timestamp + body` — enables deduplication
+- **Frame types**: `MSG` (messages), `FRAG` (fragmented frames), `SVEC` (state vectors with bloom filters), `REQ` (sync requests)
+- **Message IDs**: Deterministic SHA-256 (48-bit) from `sender + timestamp + body` — enables deduplication
 - **Per-node sequence numbers**: Monotonic counters for synchronization
-- **Fragmentation**: Automatic splitting of messages > threshold (default 200 bytes) with reassembly timeout (5 min)
+- **Fragmentation**: Automatic splitting of frames > threshold (default 800 bytes) with reassembly timeout (5 min)
 - **Sync**: Periodic SVEC broadcasts with **bloom filter synchronization** (full + incremental delta filters)
 - **Delta sync**: Incremental bloom filters with sequence tracking, gap detection, and REQ fallback
 - **Adaptive bloom sizing**: Filter size scales with message count per node
-- **Exponential backoff**: SVEC interval backs off linearly (base, 2×base, 3×base… up to max) when no inbound traffic heard
+- **Linear backoff**: SVEC interval backs off linearly (base, 2×base, 3×base… up to max) when no inbound traffic heard
 
 ### Daemon Capabilities
 - **SQLite storage**: Messages, fragments, nodes, channels, users, vector clock, transmission queue
 - **Transmission queue**: SQLite-backed with delayed scheduling; stale pending entries are discarded at startup
-- **Payload encoding**: 14 built-in encodings (none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor) with single-byte wire ID prefix
+- **Payload encoding**: 15 built-in encodings (none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor, polynomial) with single-byte wire ID prefix
 - **Offline mode**: Run without a KISS TNC for development/testing
 - **RF simulator**: Built-in KISS broker (`cmd/rf-sim`) for multi-node CI testing with packet loss, latency, baud-rate limiting
 - **Hardware display**: Optional `rfmp-display` binary for small LCD/OLED screens (keyboard/LED/framebuffer)
@@ -66,13 +66,15 @@
 - **Channel management**: Create/delete channels, per-channel message counts
 - **Node list**: Active nodes with last-seen, message/sync/req counts
 - **Settings** (all persisted to `config.yaml`):
-  - Node: callsign, SSID
-  - Network: KISS host/port, offline mode
-  - Protocol: fragment threshold, payload encoding (dropdown of 14)
-  - Timing: base delay, jitter
-  - Sync: base/max interval, full sync interval
-  - Logging: level, file rotation
-  - **TNC tab**: Configure KISS host/port, offline mode (TNC managed externally)
+  - Session: nickname, callsign, SSID
+  - Network: KISS host/port
+  - Sync: base/max sync intervals
+  - Storage: database path
+  - Protocol: fragment threshold
+  - Timing: base delay and jitter
+  - Logging: level, file, max size, backup count
+  - Payload Encoding: all 15 encodings
+  - Appearance: light/dark theme
 - **System**: Version check, GitHub release auto-update (downloads + replaces binary, restarts service)
 - **Theme**: Light/dark toggle (persisted in localStorage)
 - **Responsive**: Mobile-first, works on phone browsers
@@ -82,11 +84,11 @@
 |--------|------|-------------|
 | GET | `/health` | Health check |
 | GET | `/messages` | List messages (query: `limit`, `channel`, `from_node`, `before`) |
-| POST | `/messages` | Send message (`channel`, `body`, `reply_to?`, `author?`) |
+| POST | `/messages` | Send message (`channel`, `body`, `reply_to?`, `author?`) — returns **201** |
 | GET | `/messages/:id` | Get single message |
 | GET | `/nodes` | Active nodes (query: `active_hours`) |
 | GET | `/channels` | List channels |
-| POST | `/channels` | Create channel |
+| POST | `/channels` | Create channel — returns **201** |
 | DELETE | `/channels/:name` | Delete channel (if empty) |
 | GET | `/status` | Daemon status (version, uptime, connected, callsign, stats) |
 | GET | `/version` | Version/commit information |
@@ -120,11 +122,9 @@ The script:
 
 ### Manual binary install
 ```bash
-# Download release for your architecture
+# Download release for your architecture from GitHub Releases page
 ARCH=amd64  # or arm64, armv7
-curl -fsSL "https://github.com/dougsko/rfmpd/releases/latest/download/rfmpd-v0.5.4-linux-${ARCH}.tar.gz" | tar -xz
-sudo install -m 0755 rfmpd /usr/local/bin/rfmpd
-sudo install -m 0755 rfmp-display /usr/local/bin/rfmp-display
+# Visit https://github.com/dougsko/rfmpd/releases for exact asset names
 ```
 
 ### Build from source
@@ -153,7 +153,7 @@ network:
 
 protocol:
   fragment_threshold: 200  # bytes, messages larger are fragmented
-  payload_encoding: none   # none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor
+  payload_encoding: none   # none, gzip, deflate, zlib, lzw, base64, base32, hex, xor, reverse, shift, nibbleswap, bitrotate, randomxor, polynomial
 
 timing:
   base_delay: 0.2         # seconds
@@ -205,14 +205,6 @@ FX25TX
 ```
 
 **modem73 example**: Configure modem73 to expose a KISS TCP server on port 8001. See modem73 documentation.
-MYCALL=N0CALL
-
-# PTT via wfview/Hamlib on localhost:4533
-PTT RIG 2 localhost:4533
-
-# Forward error correction (recommended)
-FX25TX
-```
 
 ---
 
@@ -317,7 +309,7 @@ arecord -l
 
 - **PROTOCOL.md** — Implementation-focused spec with wire format, frame types, fragmentation, sync, AX.25/KISS framing, test vectors
 - **rfmp-rfc.txt** — RFC-style informational memo
-- **test_vectors.json** — Machine-readable conformance vectors (protobuf, message IDs, fragmentation, KISS, AX.25)
+- **test_vectors.json** — **Legacy** conformance vectors (RFMP v0.4, vector-clock SVEC). Does NOT cover current bloom filters, REQ/DeltaGap, author field, uint64 timestamps, or generic frame fragmentation.
 
 ---
 
@@ -338,7 +330,7 @@ rfmpd/
 │   ├── api/             # REST API + WebSocket + embedded web UI
 │   ├── config/          # YAML config with defaults & persistence
 │   ├── daemon/          # Core daemon (run loops, frame handling, sync)
-│   ├── encoding/        # 14 payload encodings + registry
+│   ├── encoding/        # 15 payload encodings + registry
 │   ├── network/         # AX.25, KISS, KISS client
 │   ├── protocol/        # RFMP frames (MSG/FRAG/SVEC/REQ), protobuf, parser
 │   ├── storage/         # SQLite database (messages, nodes, channels, queue)
@@ -353,11 +345,9 @@ rfmpd/
 ├── install.sh           # One-line installer
 ├── main.go              # Entry point
 ├── go.mod / go.sum
-├── openapi.yaml         # OpenAPI 3.0 spec
-├── test_vectors.json    # Protocol conformance vectors
+├── openapi.yaml         # OpenAPI 3.1 spec
+├── test_vectors.json    # Legacy protocol conformance vectors
 ├── DEPLOYMENT.md        # Detailed deployment guide
-├── FINAL_SUMMARY.md     # Project completion summary
-├── INSTALL_SUMMARY.md   # Installation verification
 ├── LICENSE              # MIT
 ├── Makefile
 └── VERSION
