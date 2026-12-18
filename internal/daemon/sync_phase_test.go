@@ -25,6 +25,19 @@ func TestSyncPhaseManagerFirstActivityLeavesIdle(t *testing.T) {
 	}
 }
 
+func TestSyncPhaseManagerFirstSilentTickBacksOff(t *testing.T) {
+	spm := newTestSyncPhaseManager(time.Second, 2*time.Second)
+
+	spm.OnSyncTick(false)
+
+	if got := spm.GetPhase(); got != PhaseBackoff {
+		t.Fatalf("first silent tick left phase at %s, want %s", got, PhaseBackoff)
+	}
+	if got := spm.GetInterval(); got != 2*time.Second {
+		t.Fatalf("first silent tick set interval to %s, want %s", got, 2*time.Second)
+	}
+}
+
 func TestSyncPhaseManagerBacksOffWhenIntervalAlreadyAtMaximum(t *testing.T) {
 	spm := newTestSyncPhaseManager(time.Second, time.Second)
 	spm.OnActivity()

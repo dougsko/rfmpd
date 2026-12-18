@@ -27,12 +27,13 @@ type SyncEngine struct {
 	fullCallsign func() string
 	frameTx      FrameTransmitter
 
-	syncState    *SyncState
-	pushState    *PushState
-	convergence  *ConvergenceState
-	pushManager  *PushManager
-	activityMu   sync.RWMutex
-	lastReceived time.Time
+	syncState        *SyncState
+	pushState        *PushState
+	convergence      *ConvergenceState
+	pushManager      *PushManager
+	syncPhaseManager *SyncPhaseManager
+	activityMu       sync.RWMutex
+	lastReceived     time.Time
 }
 
 // NewSyncEngine creates a new SyncEngine with the given dependencies.
@@ -75,6 +76,8 @@ func NewSyncEngine(
 			lastBloomRx: make(map[string]time.Time),
 		},
 	}
+	baseInterval, maxInterval := se.syncIntervals()
+	se.syncPhaseManager = NewSyncPhaseManager(baseInterval, maxInterval, logger)
 	se.pushManager = NewPushManager(
 		cfg, db, timing, logger, fullCallsign, frameTx,
 		se.syncState, se.convergence, se.pushState,
@@ -84,8 +87,11 @@ func NewSyncEngine(
 
 func (se *SyncEngine) recordActivity(at time.Time) {
 	se.activityMu.Lock()
-	defer se.activityMu.Unlock()
 	se.lastReceived = at
+	se.activityMu.Unlock()
+	if se.syncPhaseManager != nil {
+		se.syncPhaseManager.OnActivity()
+	}
 }
 
 func (se *SyncEngine) lastReceivedAt() time.Time {
@@ -112,8 +118,7 @@ func (se *SyncEngine) syncIntervals() (time.Duration, time.Duration) {
 // Start runs the sync and periodic catch-up loops until the context is cancelled.
 func (se *SyncEngine) Start(ctx context.Context) {
 	go se.pushManager.Start(ctx)
-	baseInterval, maxInterval := se.syncIntervals()
-	interval := baseInterval
+	interval := se.syncPhaseManager.GetInterval()
 	lastSync := time.Now()
 
 	ticker := time.NewTicker(interval)
@@ -125,8 +130,7 @@ func (se *SyncEngine) Start(ctx context.Context) {
 			return
 		case <-ticker.C:
 			// Activity since the last heartbeat resets us to base cadence.
-			// A zero lastReceived means we have never heard anything, in
-			// which case we start at base and only back off on later ticks.
+			// With no received frames, the first silent tick backs off from base.
 			activity := se.lastReceivedAt().After(lastSync)
 
 			// Spread the heartbeat over a slice of the sync interval, offset
@@ -136,24 +140,8 @@ func (se *SyncEngine) Start(ctx context.Context) {
 
 			lastSync = time.Now()
 
-			if activity {
-				if interval != baseInterval {
-					se.logger.Info("activity heard; restoring base sync interval",
-						"interval_sec", baseInterval.Seconds())
-				}
-				interval = baseInterval
-			} else {
-				// Linear backoff: increase by baseInterval each step, capped at maxInterval
-				next := interval + baseInterval
-				if next > maxInterval {
-					next = maxInterval
-				}
-				if next != interval {
-					se.logger.Info("no recent activity; backing off sync interval",
-						"interval_sec", next.Seconds())
-				}
-				interval = next
-			}
+			se.syncPhaseManager.OnSyncTick(activity)
+			interval = se.syncPhaseManager.GetInterval()
 			ticker.Reset(interval)
 		}
 	}

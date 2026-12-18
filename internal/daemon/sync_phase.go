@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -40,6 +41,7 @@ func (p SyncPhase) String() string {
 
 // SyncPhaseManager manages the sync phase state machine
 type SyncPhaseManager struct {
+	mu           sync.RWMutex
 	phase        SyncPhase
 	interval     time.Duration
 	baseInterval time.Duration
@@ -60,16 +62,22 @@ func NewSyncPhaseManager(baseInterval, maxInterval time.Duration, logger *slog.L
 
 // GetPhase returns the current sync phase
 func (spm *SyncPhaseManager) GetPhase() SyncPhase {
+	spm.mu.RLock()
+	defer spm.mu.RUnlock()
 	return spm.phase
 }
 
 // GetInterval returns the current sync interval
 func (spm *SyncPhaseManager) GetInterval() time.Duration {
+	spm.mu.RLock()
+	defer spm.mu.RUnlock()
 	return spm.interval
 }
 
 // OnActivity updates the phase based on received activity
 func (spm *SyncPhaseManager) OnActivity() {
+	spm.mu.Lock()
+	defer spm.mu.Unlock()
 	if spm.phase == PhaseBackoff {
 		spm.logger.Info("activity heard; restoring base sync interval",
 			"interval_sec", spm.baseInterval.Seconds())
@@ -80,6 +88,8 @@ func (spm *SyncPhaseManager) OnActivity() {
 
 // OnSyncTick advances the phase based on whether activity was heard
 func (spm *SyncPhaseManager) OnSyncTick(activity bool) {
+	spm.mu.Lock()
+	defer spm.mu.Unlock()
 	if activity {
 		if spm.phase == PhaseBackoff {
 			spm.logger.Info("activity heard; restoring base sync interval",
@@ -92,7 +102,7 @@ func (spm *SyncPhaseManager) OnSyncTick(activity bool) {
 	}
 }
 
-// advanceBackoff increases the interval linearly
+// advanceBackoff increases the interval linearly. The caller must hold spm.mu.
 func (spm *SyncPhaseManager) advanceBackoff() {
 	next := spm.interval + spm.baseInterval
 	if next > spm.maxInterval {
@@ -108,6 +118,8 @@ func (spm *SyncPhaseManager) advanceBackoff() {
 
 // ResetToBase resets the phase to base interval (e.g., on first full sync)
 func (spm *SyncPhaseManager) ResetToBase() {
+	spm.mu.Lock()
+	defer spm.mu.Unlock()
 	if spm.phase != PhaseIdle {
 		spm.logger.Info("activity heard; restoring base sync interval",
 			"interval_sec", spm.baseInterval.Seconds())
